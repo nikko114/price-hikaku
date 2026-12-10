@@ -202,6 +202,82 @@ assert.doesNotMatch(gyomu2.split('冷凍うどん')[1] || '', /ここ（/, 'イ�
 await shot('list-here');
 await context.close();
 
+// ================= 2. 節約メーター =================
+({ context, page } = await newPage());
+const text2 = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ');
+await page.goto(BASE);
+await page.waitForSelector('.seg-tabs');
+step('節約メーター: 「買った」記録がなければホームにカードは出ない');
+assert.equal(await page.locator('.stat-tile').count(), 0);
+
+step('記録で「買った」をオン → 判定に「浮きます」。数を増やすとその分');
+await page.click('#tabbar [data-tab="record"]');
+await page.fill('[data-ref="productQuery"]', '鶏');
+await page.click('[data-pick-product="chicken"]');
+await page.click('[data-act="change-store"]').catch(() => {});
+await page.click('[data-pick-store="gyomu"]');
+await page.fill('[data-ref="price"]', '1160');
+await page.fill('[data-ref="amount"]', '2');
+await page.selectOption('[data-ref="unit"]', 'kg');
+assert.equal(await page.isHidden('[data-ref="boughtCountBox"]'), true);
+await page.click('label[for="f-bought"]');
+await page.waitForSelector('.verdict-saving');
+assert.match(await text2('.verdict-saving'), /💰 ほかのお店の平均より ¥300 浮きます/); // イオン 73.0 と比べて (73−58)÷100×2000
+await page.click('[data-act="count-inc"]');
+assert.match(await text2('.verdict-saving'), /¥600 浮きます（2つ分）/);
+await shot('record-bought');
+await page.click('form [type="submit"]');
+await page.waitForSelector('.stat-tile');
+
+step('ホームのカード: 今月 ¥600 浮いた（缶コーヒー換算）');
+assert.match(await text2('.stat-tile'), /今月の節約 ¥600 浮いた 缶コーヒー 約4\.6本分/);
+assert.match(await text2('.stat-tile'), /これまで ¥600（1回）/);
+
+step('高いお店で買うとマイナス');
+await page.click('#tabbar [data-tab="record"]');
+await page.fill('[data-ref="productQuery"]', '鶏');
+await page.click('[data-pick-product="chicken"]');
+await page.click('[data-act="change-store"]');
+await page.click('[data-pick-store="aeon"]');
+await page.fill('[data-ref="price"]', '219');
+await page.fill('[data-ref="amount"]', '300');
+await page.selectOption('[data-ref="unit"]', 'g');
+await page.click('label[for="f-bought"]');
+await page.waitForSelector('.verdict-saving');
+assert.match(await text2('.verdict-saving'), /💸 ほかのお店の平均より ¥45 高く買っています/); // 業務スーパー 58.0 と比べて
+await page.click('form [type="submit"]');
+await page.waitForFunction(() => /¥555 浮いた/.test(document.querySelector('.stat-tile')?.innerText || ''));
+
+step('節約メーターの画面');
+await page.click('.stat-tile');
+await page.waitForSelector('.hero-value');
+assert.equal((await page.locator('.hero-value').innerText()).trim(), '¥555');
+assert.match(await text2('.hero-card'), /カツ丼 約0\.7杯 ・ ☕ 缶コーヒー 約4\.3本/);
+const items = await page.locator('.view .record-row').allInnerTexts();
+assert.equal(items.length, 2);
+assert.match(items.join('|').replace(/\s+/g, ' '), /鶏むね肉 業務スーパー 〇〇店 ・ 2kg ¥1,160 ×2 ほかの1店の平均 100gあたり ¥73\.0 \+¥600/);
+assert.match(items.join('|').replace(/\s+/g, ' '), /イオン 〇〇店 ・ 300g ¥219 ほかの1店の平均 100gあたり ¥58\.0 −¥45/);
+assert.equal(await page.locator('.hbar-row').count(), 1, '月ごと（今月だけ）');
+await shot('savings');
+
+step('商品ページの記録に「買った」の印');
+await page.goto(`${BASE}#/products/chicken`);
+await page.waitForSelector('.record-row');
+assert.match(await text2('.view'), /🛒 買った×2/);
+
+step('買い物リストの「記録」からは「買った」がオンで開く');
+await page.evaluate(() => {
+  const t = new Date().toISOString();
+  localStorage.setItem('ph.v1.list', JSON.stringify([{ id: 'l1', productId: 'milk', name: '', checked: true, checkedAt: t, createdAt: t, updatedAt: t }]));
+});
+await page.goto(`${BASE}#/list`);
+await page.reload();
+await page.click('.list-item.is-done a.link-btn');
+await page.waitForSelector('[data-ref="bought"]');
+assert.equal(await page.isChecked('[data-ref="bought"]'), true);
+assert.equal(await page.isVisible('[data-ref="boughtCountBox"]'), true);
+await context.close();
+
 await browser.close();
 if (errors.length) {
   console.error('エラーが出ました:\n' + errors.join('\n'));

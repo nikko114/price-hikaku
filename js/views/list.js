@@ -40,7 +40,7 @@ function itemHtml(entry, mode, today) {
       ? html`<a class="row-main list-link" href="#/products/${p.id}"><span class="row-title">${name}</span><span class="row-sub">${sub}</span>${hereLine}</a>`
       : html`<span class="row-main list-link"><span class="row-title">${name}</span><span class="row-sub">${sub}</span></span>`}
     ${done && p
-      ? html`<a class="link-btn is-small" href="#/record?product=${p.id}${ui.hereStoreId ? `&store=${ui.hereStoreId}` : ''}">記録</a>`
+      ? html`<a class="link-btn is-small" href="#/record?product=${p.id}&bought=1${ui.hereStoreId ? `&store=${ui.hereStoreId}` : ''}">記録</a>`
       : ''}
     <button type="button" class="icon-btn" data-remove="${item.id}" aria-label="${name}をリストから外す">${icons.close}</button>
   </li>`;

@@ -2019,3 +2019,123 @@ body.no-tabbar #toast-root {
 .list-link .row-meta {
   white-space: normal;
 }
+
+/* ---------- 節約メーター ---------- */
+.stat-tile {
+  display: block;
+  margin-top: 14px;
+  padding: 14px 16px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.stat-tile:active {
+  opacity: 0.8;
+}
+
+.tile-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.tile-value {
+  margin: 2px 0 0;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.tile-value.is-muted {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.tile-unit {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.tile-sub {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.tile-foot {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.hero-card {
+  padding: 18px 16px;
+  text-align: center;
+}
+
+.hero-value {
+  margin: 4px 0 0;
+  font-size: 48px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.hero-sub {
+  margin: 4px 0 0;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.hero-treat {
+  margin: 10px 0 0;
+  font-size: 15px;
+}
+
+.price.is-minus {
+  color: var(--warn);
+}
+
+.hbar-fill.is-minus {
+  background: var(--warn);
+}
+
+.hbar-static {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 16px;
+}
+
+.verdict-saving {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--sep);
+  font-weight: 700;
+}
+
+.badge.is-bought {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.count-input {
+  width: 56px;
+  min-height: 40px;
+  padding: 6px;
+  text-align: center;
+}
+
+.row-main.is-wrap .row-sub,
+.row-main.is-wrap .row-meta {
+  white-space: normal;
+}

@@ -9,6 +9,7 @@ import { DEFAULT_CATEGORIES } from '../defaults.js';
 import { thumb, priceTag, allSummaries, storeName, productsTabs } from './common.js';
 import * as geo from '../geo.js';
 import { canAutoLocate } from './location.js';
+import { savingsTile } from './savings.js';
 
 // 画面を作り直しても検索条件は残す
 const ui = { query: '', category: '', sort: 'recent' };
@@ -133,6 +134,7 @@ export default {
       <div class="page">
         ${productsTabs('products')}
         <div data-ref="here"></div>
+        ${savingsTile()}
         ${installHint()}
         ${backupHint()}
         ${summaries.length

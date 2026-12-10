@@ -73,7 +73,7 @@ export default {
                     <span class="record-date">${fmtDate(r.date, today)}</span>
                     <span class="row-main">
                       <span class="row-title">${p.name}</span>
-                      <span class="row-sub">${fmtAmount(r)} ・ ${fmtPrice(r.price)}${r.taxIncluded ? '' : '（税抜）'}${r.isSale ? html` <span class="badge is-sale">特売</span>` : ''}</span>
+                      <span class="row-sub">${fmtAmount(r)} ・ ${fmtPrice(r.price)}${r.taxIncluded ? '' : '（税抜）'}${r.isSale ? html` <span class="badge is-sale">特売</span>` : ''}${r.bought ? html` <span class="badge is-bought">🛒 買った</span>` : ''}</span>
                     </span>
                     <span class="row-end">${priceTag(unitPrice(r, p.compareAmount), p, mode)}</span>
                   </a></li>`;

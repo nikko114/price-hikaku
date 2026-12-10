@@ -75,7 +75,8 @@ function recordsHtml(sum, product, mode, today) {
         <span class="row-main">
           <span class="row-title">${storeName(r.storeId)}</span>
           <span class="row-sub">${fmtAmount(r)} ・ ${fmtPrice(r.price)}${r.taxIncluded ? '' : '（税抜）'}
-            ${r.isSale ? html`<span class="badge is-sale">特売</span>` : ''}</span>
+            ${r.isSale ? html`<span class="badge is-sale">特売</span>` : ''}
+            ${r.bought ? html`<span class="badge is-bought">🛒 買った${Number(r.boughtCount) > 1 ? `×${r.boughtCount}` : ''}</span>` : ''}</span>
           ${r.note ? html`<span class="row-meta">${r.note}</span>` : ''}
         </span>
         <span class="row-end">${priceTag(u, product, mode)}</span>

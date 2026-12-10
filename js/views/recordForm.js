@@ -9,6 +9,7 @@ import {
   parseNumber, unitPrice, priceWithTax,
 } from '../units.js';
 import { summarize, judge, byNewest } from '../compare.js';
+import { savingsOf } from '../savings.js';
 import {
   todayStr, isValidDateStr, fmtDate, relativeDay, fmtPrice, perText, unitPriceText, diffAmountText, fmtPercent,
 } from '../format.js';
@@ -66,6 +67,8 @@ export default {
       pack: '1',
       date: today,
       isSale: false,
+      bought: false, // 買った（節約メーターに入れる）
+      boughtCount: '1',
       note: '',
     };
 
@@ -81,6 +84,8 @@ export default {
         pack: String(editing.packCount || 1),
         date: editing.date,
         isSale: !!editing.isSale,
+        bought: !!editing.bought,
+        boughtCount: String(editing.boughtCount || 1),
         note: editing.note || '',
       });
     } else {
@@ -99,6 +104,7 @@ export default {
       if (query.amount) f.amount = query.amount;
       if (query.unit && unitTypeOf(query.unit)) f.unit = query.unit;
       if (query.pack) f.pack = query.pack;
+      if (query.bought === '1') f.bought = true; // 買い物リストの「記録」から
       if (f.storeId) f.taxMode = state.store(f.storeId).priceInput || f.taxMode;
       applyProductDefaults();
     }
@@ -127,6 +133,11 @@ export default {
         unit: f.unit,
         packCount: f.pack === '' ? 1 : parseNumber(f.pack),
       };
+    }
+
+    function boughtCount() {
+      const n = parseNumber(f.boughtCount);
+      return Number.isInteger(n) && n >= 1 ? n : 1;
     }
 
     // 商品を選んだら、単位を合わせて、内容量が空なら前回の記録から入れる
@@ -403,7 +414,23 @@ export default {
         default:
           msg = '';
       }
-      return { cls, body: html`${head}<p class="verdict-msg">${msg}</p>${detail ? html`<p class="verdict-detail">${detail}</p>` : ''}` };
+      // 買ったなら、ほかのお店の平均と比べてどれだけ浮いたか
+      let saving = '';
+      if (f.bought) {
+        const count = boughtCount();
+        const s = savingsOf({ ...currentRecord(p), productId: p.id, storeId: f.storeId || '(new)', date: f.date, boughtCount: count }, p, recs);
+        const many = count > 1 ? `（${count}つ分）` : '';
+        if (s.saved == null) saving = 'ほかのお店の記録がないので、浮いた額はまだ出せません';
+        else if (s.saved >= 0.5) saving = `💰 ほかのお店の平均より ¥${Math.round(s.saved).toLocaleString('ja-JP')} 浮きます${many}`;
+        else if (s.saved <= -0.5) saving = `💸 ほかのお店の平均より ¥${Math.round(-s.saved).toLocaleString('ja-JP')} 高く買っています${many}`;
+        else saving = '💰 ほかのお店の平均と同じくらいです';
+      }
+      return {
+        cls,
+        body: html`${head}<p class="verdict-msg">${msg}</p>${detail ? html`<p class="verdict-detail">${detail}</p>` : ''}${
+          saving ? html`<p class="verdict-saving">${saving}</p>` : ''
+        }`,
+      };
     }
 
     const ref = (name) => el.querySelector(`[data-ref="${name}"]`);
@@ -495,6 +522,18 @@ export default {
                 <label class="field-label" for="f-sale">特売・値引き</label>
                 <input id="f-sale" type="checkbox" class="switch" data-ref="sale" ${f.isSale ? 'checked' : ''}>
               </div>
+              <div class="field field-inline">
+                <label class="field-label" for="f-bought">買った（節約メーターに入れる）</label>
+                <input id="f-bought" type="checkbox" class="switch" data-ref="bought" ${f.bought ? 'checked' : ''}>
+              </div>
+              <div class="field field-inline" data-ref="boughtCountBox" ${f.bought ? '' : 'hidden'}>
+                <label class="field-label" for="f-bought-count">買った数（この内容量で）</label>
+                <span class="stepper">
+                  <button type="button" class="icon-btn" data-act="count-dec" aria-label="1つ減らす">−</button>
+                  <input id="f-bought-count" class="input count-input" data-ref="boughtCount" inputmode="numeric" value="${f.boughtCount}">
+                  <button type="button" class="icon-btn" data-act="count-inc" aria-label="1つ増やす">＋</button>
+                </span>
+              </div>
               <div class="field">
                 <label class="field-label" for="f-note">メモ（銘柄・産地など）</label>
                 <input id="f-note" class="input" data-ref="note" value="${f.note}" placeholder="例: トップバリュ、国産" enterkeyhint="done">
@@ -564,6 +603,10 @@ export default {
       if (p && unitTypeOf(f.unit) !== p.unitType) return ['単位が商品と合っていません', ref('unit')];
       if (!unitTypeOf(f.unit)) return ['単位を選んでください', ref('unit')];
       if (!isValidDateStr(f.date)) return ['日付が正しくありません', ref('date')];
+      if (f.bought) {
+        const n = parseNumber(f.boughtCount);
+        if (!(Number.isInteger(n) && n >= 1)) return ['買った数は1以上の整数で入れてください', ref('boughtCount')];
+      }
       return null;
     }
 
@@ -628,6 +671,8 @@ export default {
           unit: f.unit,
           packCount: f.pack === '' ? 1 : parseNumber(f.pack),
           isSale: f.isSale,
+          bought: f.bought,
+          boughtCount: f.bought ? boughtCount() : 0,
           note: f.note.trim(),
         };
         let saved;
@@ -652,7 +697,7 @@ export default {
           Object.assign(f, {
             productId: null, productQuery: '', newProductName: '', newCategory: '', newTaxRate: DEFAULT_TAX_RATE, newPhoto: null,
             storeId: saved.storeId, storeSource: 'user', newStore: null, addingStore: false, newStoreName: '',
-            price: '', amount: '', pack: '1', isSale: false, note: '',
+            price: '', amount: '', pack: '1', isSale: false, boughtCount: '1', note: '', // 「買った」はそのまま（レシートをまとめて入れるとき用）
           });
           renderAll();
           window.scrollTo(0, 0);
@@ -702,7 +747,7 @@ export default {
         f.newStoreName = e.target.value;
         return;
       }
-      if (['price', 'amount', 'pack', 'note'].includes(name)) {
+      if (['price', 'amount', 'pack', 'note', 'boughtCount'].includes(name)) {
         f[name] = e.target.value;
         if (name !== 'note') renderVerdict();
       }
@@ -717,6 +762,10 @@ export default {
         f.date = e.target.value;
       } else if (name === 'sale') {
         f.isSale = e.target.checked;
+      } else if (name === 'bought') {
+        f.bought = e.target.checked;
+        ref('boughtCountBox').hidden = !f.bought;
+        renderVerdict();
       } else if (name === 'storeSelect' && e.target.value) {
         pickStore(e.target.value);
       } else if (name === 'newStoreUseLoc') {
@@ -816,6 +865,14 @@ export default {
           renderStore();
           ref('newStoreName')?.focus();
           break;
+        case 'count-dec':
+        case 'count-inc': {
+          const n = Math.min(99, Math.max(1, boughtCount() + (act === 'count-inc' ? 1 : -1)));
+          f.boughtCount = String(n);
+          ref('boughtCount').value = f.boughtCount;
+          renderVerdict();
+          break;
+        }
         case 'locate':
           loc.locate();
           break;
@@ -879,7 +936,7 @@ export default {
         else el.querySelector('[data-act="new-product"]')?.click();
         return;
       }
-      const order = ['newStoreName', 'price', 'amount', 'pack', 'note'];
+      const order = ['newStoreName', 'price', 'amount', 'pack', ...(f.bought ? ['boughtCount'] : []), 'note'];
       const next = order[order.indexOf(name) + 1];
       if (next && ref(next)) focusField(ref(next));
       else e.target.blur();

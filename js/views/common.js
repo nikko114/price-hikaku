@@ -1,5 +1,5 @@
 // 画面どうしで使い回す部品
-import { html, appBar, backButton, emptyState, mount } from '../ui.js';
+import { html, raw, appBar, backButton, emptyState, mount } from '../ui.js';
 import { unitPriceText } from '../format.js';
 import { categoryEmoji } from '../defaults.js';
 import { summarize, groupBy } from '../compare.js';
@@ -45,6 +45,16 @@ export function allSummaries() {
   const today = todayStr();
   const groups = groupBy(state.records(), (r) => r.productId);
   return state.products().map((p) => summarize(p, groups.get(p.id) || [], { today, staleDays: s.staleDays }));
+}
+
+// 商品タブの上の「商品｜買い物リスト」切り替え（履歴を増やさないよう置き換えで移る）
+export function productsTabs(active) {
+  const n = state.listItems().filter((x) => !x.checked).length;
+  const cur = (name) => (active === name ? raw(' aria-current="page"') : '');
+  return html`<nav class="seg-tabs" aria-label="商品と買い物リスト">
+    <a href="#/" data-replace="true"${cur('products')}>商品</a>
+    <a href="#/list" data-replace="true"${cur('list')}>買い物リスト${n ? html`<span class="count-badge" aria-label="${n}品">${n}</span>` : ''}</a>
+  </nav>`;
 }
 
 export function storeName(id) {

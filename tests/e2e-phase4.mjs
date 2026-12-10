@@ -1,0 +1,210 @@
+// Phase 4（便利機能）の画面テスト（Playwright + Chromium）
+// 使い方:
+//   python3 -m http.server 8000 &
+//   node tests/e2e-phase4.mjs
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import assert from 'node:assert/strict';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const BASE = process.env.BASE || 'http://127.0.0.1:8000/';
+const SHOTS = process.env.SHOTS || join(tmpdir(), 'price-hikaku-shots-phase4');
+const SCHEME = process.env.SCHEME || 'light';
+mkdirSync(SHOTS, { recursive: true });
+
+// ---- テスト用のデータ ----
+const pad = (n) => String(n).padStart(2, '0');
+const ago = (days) => {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+const now = new Date().toISOString();
+const store = (id, name, chain, lat, lng) => ({ id, name, chain, priceInput: 'incl', memo: '', lat, lng, osmId: null, createdAt: now, updatedAt: now });
+const product = (id, name, category, unitType, compareAmount, countLabel = null) => ({ id, name, category, unitType, countLabel, compareAmount, taxRate: 8, imageId: null, memo: '', favorite: false, createdAt: now, updatedAt: now });
+let seq = 0;
+const rec = (productId, storeId, daysAgo, price, amount, unit, extra = {}) => {
+  seq += 1;
+  return {
+    id: `r${seq}`, productId, storeId, date: ago(daysAgo), price, taxIncluded: true, taxRate: 8, amount, unit, packCount: 1,
+    isSale: false, note: '', createdAt: new Date(Date.now() - daysAgo * 86400000 + seq).toISOString(), updatedAt: now, ...extra,
+  };
+};
+const AEON = { lat: 35.0, lng: 135.0 };
+const DATA = {
+  stores: [store('aeon', 'イオン 〇〇店', 'イオン', AEON.lat, AEON.lng), store('gyomu', '業務スーパー 〇〇店', '業務スーパー', 35.01, 135.0)],
+  products: [
+    product('chicken', '鶏むね肉', '肉', 'weight', 100),
+    product('milk', '牛乳', '卵・乳製品', 'volume', 100),
+    product('udon', '冷凍うどん', '冷凍食品', 'count', 1, '食'),
+    product('egg', '卵', '卵・乳製品', 'count', 1, '個'),
+  ],
+  records: [
+    rec('chicken', 'gyomu', 20, 1160, 2, 'kg'), // 58.0
+    rec('chicken', 'aeon', 5, 219, 300, 'g'), // 73.0
+    rec('milk', 'aeon', 10, 198, 1, 'L'), // 19.8
+    rec('milk', 'gyomu', 12, 215, 1, 'L'), // 21.5
+    rec('udon', 'gyomu', 3, 198, 5, '食'),
+  ],
+};
+
+const browser = await chromium.launch();
+const errors = [];
+
+async function newPage({ geo = null } = {}) {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'ja-JP', colorScheme: SCHEME,
+    acceptDownloads: true,
+    ...(geo ? { geolocation: { latitude: geo.lat, longitude: geo.lng, accuracy: 20 }, permissions: ['geolocation'] } : {}),
+  });
+  await context.addInitScript((data) => {
+    if (localStorage.getItem('ph.v1.products')) return;
+    localStorage.setItem('ph.v1.products', JSON.stringify(data.products));
+    localStorage.setItem('ph.v1.stores', JSON.stringify(data.stores));
+    localStorage.setItem('ph.v1.records', JSON.stringify(data.records));
+  }, DATA);
+  // 周辺のお店の検索はしない（このテストでは関係ない）
+  await context.route((url) => /overpass|nominatim/.test(url.hostname), (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '[]' }));
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+  });
+  return { context, page };
+}
+
+const step = (msg) => console.log(`• ${msg}`);
+let shotNo = 0;
+
+// ================= 1. 買い物リスト =================
+let { context, page } = await newPage();
+const text = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ');
+const shot = async (name) => {
+  shotNo += 1;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, `${String(shotNo).padStart(2, '0')}-${name}.png`), fullPage: true });
+};
+const listInStorage = () => page.evaluate(() => JSON.parse(localStorage.getItem('ph.v1.list') || '[]'));
+
+await page.goto(BASE);
+await page.waitForSelector('.seg-tabs');
+
+step('買い物リスト: 商品タブの上の切り替えから開く（空）');
+await page.click('.seg-tabs a[href="#/list"]');
+await page.waitForSelector('[data-ref="addq"]');
+assert.match(await text('.view'), /買い物リストは空です/);
+assert.equal(await page.getAttribute('.seg-tabs a[href="#/list"]', 'aria-current'), 'page');
+
+step('検索して入れる → 続けて入れられる（入力欄に戻る）');
+await page.fill('[data-ref="addq"]', '鶏');
+await page.click('[data-add-product="chicken"]');
+await page.waitForSelector('[data-toggle]');
+assert.equal(await page.inputValue('[data-ref="addq"]'), '');
+assert.equal(await page.evaluate(() => document.activeElement?.dataset.ref), 'addq');
+await page.fill('[data-ref="addq"]', '牛乳');
+await page.press('[data-ref="addq"]', 'Enter'); // ぴったりの名前なら Enter で入る
+await page.fill('[data-ref="addq"]', 'ティッシュ');
+await page.press('[data-ref="addq"]', 'Enter'); // 商品にないものはメモとして
+await page.waitForFunction(() => document.querySelectorAll('[data-toggle]').length === 3);
+assert.match(await text('.seg-tabs'), /買い物リスト\s*3/);
+
+step('商品ページの「買い物リストに入れる」');
+await page.goto(`${BASE}#/products/egg`);
+await page.click('[data-act="list-add"]');
+await page.waitForSelector('[data-act="list-remove"]');
+await page.click('.toast button'); // 「リストを見る」
+await page.waitForSelector('.list-item');
+
+step('最安のお店ごとに分かれる');
+const sections = await page.locator('.view .section .section-title').allInnerTexts();
+assert.ok(sections.includes('業務スーパー 〇〇店 で買う（1）'), sections.join(' / '));
+assert.ok(sections.includes('イオン 〇〇店 で買う（1）'), sections.join(' / '));
+assert.ok(sections.includes('お店がまだ決まらないもの（2）'), sections.join(' / '));
+const gyomuSection = page.locator('.view .section', { hasText: '業務スーパー 〇〇店 で買う' });
+assert.match((await gyomuSection.innerText()).replace(/\s+/g, ' '), /鶏むね肉 ¥58\.0\/100g ・ 2kg ¥1,160/);
+const noneSection = page.locator('.view .section', { hasText: 'お店がまだ決まらないもの' });
+assert.match((await noneSection.innerText()).replace(/\s+/g, ' '), /ティッシュ メモ/);
+assert.match((await noneSection.innerText()).replace(/\s+/g, ' '), /卵 まだ値段の記録がありません/);
+await shot('list');
+
+step('買ったらチェック → 「買ったもの」へ。数が減る');
+await page.click('[aria-label="鶏むね肉を買った"]');
+await page.waitForSelector('.list-item.is-done');
+assert.match(await text('.seg-tabs'), /買い物リスト\s*3/);
+assert.match(await text('.view'), /✓ 買ったもの（1）/);
+assert.equal(await page.locator('.list-item.is-done a.link-btn', { hasText: '記録' }).count(), 1);
+await shot('list-checked');
+
+step('外す → 元に戻す');
+await page.click('[aria-label="ティッシュをリストから外す"]');
+await page.waitForFunction(() => !/ティッシュ/.test(document.querySelector('.view').innerText));
+await page.click('.toast button');
+await page.waitForFunction(() => /ティッシュ/.test(document.querySelector('.view').innerText));
+
+step('買ったものを消す');
+await page.click('[data-act="clear-done"]');
+await page.waitForFunction(() => !/買ったもの（/.test(document.querySelector('.view').innerText));
+let list = await listInStorage();
+assert.equal(list.length, 3);
+assert.ok(!list.some((x) => x.productId === 'chicken'));
+
+step('商品ページ: リストに入っていれば「外す」');
+await page.goto(`${BASE}#/products/milk`);
+await page.waitForSelector('[data-act="list-remove"]');
+await page.click('[data-act="list-remove"]');
+await page.waitForSelector('[data-act="list-add"]');
+list = await listInStorage();
+assert.ok(!list.some((x) => x.productId === 'milk'));
+
+step('商品を消すとリストからも消え、元に戻すとリストにも戻る');
+await page.goto(`${BASE}#/products/egg/edit`);
+await page.click('[data-act="delete"]');
+await page.click('dialog .dialog-btn.is-danger');
+await page.waitForFunction(() => !JSON.parse(localStorage.getItem('ph.v1.list')).some((x) => x.productId === 'egg'));
+await page.click('.toast button');
+await page.waitForFunction(() => JSON.parse(localStorage.getItem('ph.v1.list')).some((x) => x.productId === 'egg'));
+
+step('バックアップに買い物リストも入る');
+await page.click('#tabbar [data-tab="settings"]');
+await page.click('[data-act="prepare"]');
+await page.waitForSelector('[data-act="download"]');
+const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-act="download"]')]);
+const backupPath = join(SHOTS, 'backup.json');
+await download.saveAs(backupPath);
+const backup = JSON.parse(readFileSync(backupPath, 'utf8'));
+assert.equal(backup.data.list.length, 2);
+await context.close();
+
+step('いまイオンにいるなら、イオンで買うものが先頭。ほかのお店が最安のものは「ここだと」も出す');
+({ context, page } = await newPage({ geo: AEON }));
+await page.goto(BASE);
+await page.evaluate(() => {
+  const t = new Date().toISOString();
+  localStorage.setItem('ph.v1.list', JSON.stringify([
+    { id: 'l1', productId: 'chicken', name: '', checked: false, checkedAt: null, createdAt: t, updatedAt: t },
+    { id: 'l2', productId: 'udon', name: '', checked: false, checkedAt: null, createdAt: t, updatedAt: t },
+    { id: 'l3', productId: 'milk', name: '', checked: false, checkedAt: null, createdAt: t, updatedAt: t },
+  ]));
+});
+await page.goto(`${BASE}#/list`);
+await page.reload();
+await page.waitForSelector('.badge', { hasText: '📍 いまここ' });
+const firstTitle = await page.locator('.view .section .section-title').first().innerText();
+assert.equal(firstTitle, 'イオン 〇〇店 で買う（1）');
+const gyomu2 = (await page.locator('.view .section', { hasText: '業務スーパー 〇〇店 で買う' }).innerText()).replace(/\s+/g, ' ');
+assert.match(gyomu2, /📍 ここ（イオン 〇〇店）だと ¥73\.0（\+¥15\.0）/);
+assert.doesNotMatch(gyomu2.split('冷凍うどん')[1] || '', /ここ（/, 'イオンの記録がないものには出さない');
+await shot('list-here');
+await context.close();
+
+await browser.close();
+if (errors.length) {
+  console.error('エラーが出ました:\n' + errors.join('\n'));
+  process.exit(1);
+}
+console.log(`\nOK（スクリーンショット: ${SHOTS}）`);

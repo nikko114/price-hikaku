@@ -6,7 +6,7 @@ import * as images from '../images.js';
 import { matches } from '../search.js';
 import { relativeDay, todayStr, daysBetween } from '../format.js';
 import { DEFAULT_CATEGORIES } from '../defaults.js';
-import { thumb, priceTag, allSummaries, storeName } from './common.js';
+import { thumb, priceTag, allSummaries, storeName, productsTabs } from './common.js';
 import * as geo from '../geo.js';
 import { canAutoLocate } from './location.js';
 
@@ -131,6 +131,7 @@ export default {
     mount(el, html`
       ${appBar({ title: '商品', large: true, right: html`<a class="appbar-btn" href="#/products/new" aria-label="商品を追加">${icons.plus}</a>` })}
       <div class="page">
+        ${productsTabs('products')}
         <div data-ref="here"></div>
         ${installHint()}
         ${backupHint()}

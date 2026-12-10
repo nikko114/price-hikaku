@@ -2,12 +2,14 @@
 import * as db from './db.js';
 import { DEFAULT_SETTINGS, DEFAULT_META } from './defaults.js';
 
-const KEYS = ['products', 'stores', 'records', 'settings', 'meta'];
+const KEYS = ['products', 'stores', 'records', 'list', 'settings', 'meta'];
 
 let data = {
   products: [],
   stores: [],
   records: [],
+  list: [], // 買い物リスト
+
   settings: { ...DEFAULT_SETTINGS },
   meta: { ...DEFAULT_META },
 };
@@ -20,6 +22,7 @@ export function init() {
     products: Array.isArray(raw.products) ? raw.products : [],
     stores: Array.isArray(raw.stores) ? raw.stores : [],
     records: Array.isArray(raw.records) ? raw.records : [],
+    list: Array.isArray(raw.list) ? raw.list : [],
     settings: { ...DEFAULT_SETTINGS, ...(raw.settings || {}) },
     meta: { ...DEFAULT_META, ...(raw.meta || {}) },
   };
@@ -36,6 +39,8 @@ export const store = (id) => data.stores.find((s) => s.id === id) || null;
 export const record = (id) => data.records.find((r) => r.id === id) || null;
 export const recordsOfProduct = (id) => data.records.filter((r) => r.productId === id);
 export const recordsOfStore = (id) => data.records.filter((r) => r.storeId === id);
+export const listItems = () => data.list;
+export const listItemOfProduct = (productId) => data.list.find((x) => x.productId === productId && !x.checked) || null;
 
 export function subscribe(fn) {
   listeners.add(fn);
@@ -112,16 +117,19 @@ export function updateProduct(id, fields) {
 
 // 商品と、その記録を削除。元に戻す関数を返す（写真は起動時の掃除で消える）
 export function deleteProduct(id) {
-  const removed = { product: product(id), records: recordsOfProduct(id) };
+  const removed = { product: product(id), records: recordsOfProduct(id), list: data.list.filter((x) => x.productId === id) };
   batch((d) => {
     d.products = d.products.filter((p) => p.id !== id);
     d.records = d.records.filter((r) => r.productId !== id);
+    if (removed.list.length) d.list = d.list.filter((x) => x.productId !== id);
   });
   return () =>
     batch((d) => {
       if (removed.product && !d.products.some((p) => p.id === id)) d.products = [...d.products, removed.product];
       const ids = new Set(d.records.map((r) => r.id));
       d.records = [...d.records, ...removed.records.filter((r) => !ids.has(r.id))];
+      const listIds = new Set(d.list.map((x) => x.id));
+      if (removed.list.length) d.list = [...d.list, ...removed.list.filter((x) => !listIds.has(x.id))];
     });
 }
 
@@ -203,6 +211,52 @@ export function deleteRecord(id) {
     });
 }
 
+// ---- 買い物リスト ----
+// 商品（productId）か、まだ登録していないもののメモ（name）を入れる。同じ商品は1つだけ
+export function addToList({ productId = null, name = '' }) {
+  return batch((d) => {
+    if (productId) {
+      const existing = d.list.find((x) => x.productId === productId);
+      if (existing) {
+        if (existing.checked) d.list = d.list.map((x) => (x === existing ? stamp({ ...x, checked: false, checkedAt: null }, false) : x));
+        return existing;
+      }
+    }
+    const item = stamp({ id: uid(), productId, name: productId ? '' : name.trim(), checked: false, checkedAt: null }, true);
+    d.list = [...d.list, item];
+    return item;
+  });
+}
+
+export function toggleListItem(id) {
+  return batch((d) => {
+    d.list = d.list.map((x) => (x.id === id ? stamp({ ...x, checked: !x.checked, checkedAt: x.checked ? null : new Date().toISOString() }, false) : x));
+  });
+}
+
+// 消して、元に戻す関数を返す
+function removeListWhere(pred) {
+  const removed = data.list.filter(pred);
+  if (!removed.length) return () => {};
+  batch((d) => {
+    d.list = d.list.filter((x) => !pred(x));
+  });
+  return () =>
+    batch((d) => {
+      const ids = new Set(d.list.map((x) => x.id));
+      d.list = [...d.list, ...removed.filter((x) => !ids.has(x.id))];
+    });
+}
+
+export const removeListItem = (id) => removeListWhere((x) => x.id === id);
+export const clearCheckedList = () => removeListWhere((x) => x.checked);
+
+export function uncheckAllList() {
+  return batch((d) => {
+    d.list = d.list.map((x) => (x.checked ? stamp({ ...x, checked: false, checkedAt: null }, false) : x));
+  });
+}
+
 // ---- 設定など ----
 export function updateSettings(patch) {
   return batch((d) => {
@@ -217,11 +271,12 @@ export function updateMeta(patch) {
 }
 
 // バックアップから戻すとき（settings を渡さなければ今の設定のまま）
-export function replaceData({ products: ps, stores: ss, records: rs, settings: st }) {
+export function replaceData({ products: ps, stores: ss, records: rs, list: ls, settings: st }) {
   return batch((d) => {
     d.products = ps;
     d.stores = ss;
     d.records = rs;
+    if (Array.isArray(ls)) d.list = ls;
     if (st) d.settings = { ...DEFAULT_SETTINGS, ...st };
   });
 }
@@ -231,6 +286,7 @@ export function clearAll() {
     d.products = [];
     d.stores = [];
     d.records = [];
+    d.list = [];
     d.settings = { ...DEFAULT_SETTINGS };
     d.meta = { ...DEFAULT_META, installHintDismissed: d.meta.installHintDismissed, persistRequested: d.meta.persistRequested };
   });

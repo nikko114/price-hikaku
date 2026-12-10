@@ -46,6 +46,10 @@ export function validateBackup(obj) {
   const productIds = new Set(products.map((p) => p.id));
   const storeIds = new Set(stores.map((s) => s.id));
   const records = d.records.filter((r) => validRecord(r) && productIds.has(r.productId) && storeIds.has(r.storeId));
+  // 買い物リスト（古いバックアップにはない）
+  const list = (Array.isArray(d.list) ? d.list : []).filter(
+    (x) => isObj(x) && isStr(x.id) && (x.productId ? productIds.has(x.productId) : isStr(x.name)),
+  );
   const images = (Array.isArray(obj.images) ? obj.images : []).filter(
     (im) => isObj(im) && isStr(im.id) && typeof im.full === 'string' && im.full.startsWith('data:image/'),
   );
@@ -54,7 +58,7 @@ export function validateBackup(obj) {
   return {
     ok: true,
     errors: [],
-    data: { products, stores, records, settings: isObj(d.settings) ? d.settings : null },
+    data: { products, stores, records, list, settings: isObj(d.settings) ? d.settings : null },
     images,
     skipped,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : null,
@@ -78,6 +82,7 @@ export function mergeData(current, incoming) {
     products: mergeById(current.products, incoming.products),
     stores: mergeById(current.stores, incoming.stores),
     records: mergeById(current.records, incoming.records),
+    list: mergeById(current.list || [], incoming.list || []),
   };
 }
 

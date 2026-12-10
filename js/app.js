@@ -4,6 +4,7 @@ import * as router from './router.js';
 import * as images from './images.js';
 import { toast } from './ui.js';
 import ProductsView from './views/products.js';
+import ListView from './views/list.js';
 import ProductView from './views/product.js';
 import ProductFormView from './views/productForm.js';
 import RecordFormView from './views/recordForm.js';
@@ -17,6 +18,7 @@ import { notFound } from './views/common.js';
 // modal: true の画面（入力フォーム）は下のタブを隠す
 const ROUTES = [
   { pattern: /^\/$/, view: ProductsView, tab: 'products' },
+  { pattern: /^\/list$/, view: ListView, tab: 'products' },
   { pattern: /^\/products\/new$/, view: ProductFormView, modal: true },
   { pattern: /^\/products\/([^/]+)\/edit$/, view: ProductFormView, modal: true, keys: ['id'] },
   { pattern: /^\/products\/([^/]+)$/, view: ProductView, tab: 'products', keys: ['id'] },

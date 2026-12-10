@@ -1,5 +1,6 @@
 // 商品ページ: お店ランキングと記録
-import { html, mount, appBar, backButton, emptyState } from '../ui.js';
+import { html, mount, appBar, backButton, emptyState, toast, saveErrorMessage } from '../ui.js';
+import * as router from '../router.js';
 import { icons } from '../icons.js';
 import * as state from '../state.js';
 import * as images from '../images.js';
@@ -126,6 +127,9 @@ export default {
 
         <div class="actions">
           <a class="btn is-primary is-block" href="#/record?product=${product.id}">${icons.plus}<span>この商品の価格を記録</span></a>
+          ${state.listItemOfProduct(product.id)
+            ? html`<button type="button" class="btn is-block" data-act="list-remove">✓ 買い物リストに入っています（外す）</button>`
+            : html`<button type="button" class="btn is-block" data-act="list-add">🛒 買い物リストに入れる</button>`}
         </div>
 
         ${sum.priced.length >= 2
@@ -194,6 +198,27 @@ export default {
       if (btn) {
         const v = pressSeg(btn);
         if (v && v !== state.settings().priceDisplay) state.updateSettings({ priceDisplay: v });
+        return;
+      }
+      const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'list-add') {
+        try {
+          state.addToList({ productId: product.id });
+          toast('買い物リストに入れました', { actionLabel: 'リストを見る', onAction: () => router.navigate('/list') });
+        } catch (err) {
+          toast(saveErrorMessage(err));
+        }
+        return;
+      }
+      if (act === 'list-remove') {
+        const item = state.listItemOfProduct(product.id);
+        if (!item) return;
+        try {
+          const undo = state.removeListItem(item.id);
+          toast('買い物リストから外しました', { actionLabel: '元に戻す', onAction: () => undo() });
+        } catch (err) {
+          toast(saveErrorMessage(err));
+        }
         return;
       }
       const chip = e.target.closest('[data-period]');

@@ -154,7 +154,7 @@ export default {
       try {
         const imageRecords = await db.allImages().catch(() => []);
         bk.file = await buildBackupFile({
-          data: { products: state.products(), stores: state.stores(), records: state.records(), settings: state.settings() },
+          data: { products: state.products(), stores: state.stores(), records: state.records(), list: state.listItems(), settings: state.settings() },
           imageRecords,
           appVersion: APP_VERSION,
           dateStr: todayStr(),
@@ -208,7 +208,7 @@ export default {
         if (mode === 'replace') {
           state.replaceData(d);
         } else {
-          state.replaceData(mergeData({ products: state.products(), stores: state.stores(), records: state.records() }, d));
+          state.replaceData(mergeData({ products: state.products(), stores: state.stores(), records: state.records(), list: state.listItems() }, d));
         }
         images.gcImages();
         toast(mode === 'replace' ? 'バックアップで置き換えました' : 'バックアップを統合しました');

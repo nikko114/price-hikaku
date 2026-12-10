@@ -1,7 +1,7 @@
 // 保存まわり: データ本体は localStorage（JSON）、写真は IndexedDB
 
 const PREFIX = 'ph.v1.';
-export const COLLECTIONS = ['products', 'stores', 'records', 'settings', 'meta'];
+export const COLLECTIONS = ['products', 'stores', 'records', 'list', 'settings', 'meta'];
 
 export class StorageFullError extends Error {
   constructor() {

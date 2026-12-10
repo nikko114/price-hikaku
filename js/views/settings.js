@@ -78,6 +78,16 @@ export default {
         </section>
 
         <section class="section">
+          <h2 class="section-title">商品</h2>
+          <ul class="card list">
+            <li><a class="row" href="#/settings/categories">
+              <span class="row-main"><span class="row-title">カテゴリと税率</span><span class="row-sub">${(s.categories || []).length}個 ・ 追加・名前の変更・削除</span></span>
+              ${icons.chevron}
+            </a></li>
+          </ul>
+        </section>
+
+        <section class="section">
           <h2 class="section-title">位置情報</h2>
           <div class="card">
             <div class="field field-inline">

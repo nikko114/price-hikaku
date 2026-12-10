@@ -1,15 +1,16 @@
 // お店の追加・編集
-import { html, mount, appBar, toast, confirmDanger, saveErrorMessage } from '../ui.js';
+import { html, mount, appBar, toast, ask, confirmDanger, saveErrorMessage } from '../ui.js';
 import { icons } from '../icons.js';
 import * as state from '../state.js';
 import * as router from '../router.js';
 import * as geo from '../geo.js';
 import { segmented, pressSeg, notFound } from './common.js';
 import { createLocator, locationLineHtml, osmListHtml, locationEnabled, canAutoLocate } from './location.js';
+import { findDuplicateStores } from '../dedupe.js';
 
 export default {
   live: false,
-  render(el, { params }) {
+  render(el, { params, query = {} }) {
     const editing = params.id ? state.store(params.id) : null;
     if (params.id && !editing) return notFound(el, 'お店が見つかりません');
     const f = {
@@ -57,6 +58,64 @@ export default {
         </div>`;
     }
 
+    // 同じお店が2つあるとき用: このお店の記録をほかのお店に移して、このお店を消す
+    function mergeHtml() {
+      const others = state.stores().filter((s) => s.id !== editing.id).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+      if (!others.length) return '';
+      const dupIds = new Set(findDuplicateStores(state.stores()).flat().map((s) => s.id).filter((id) => id !== editing.id));
+      const isDupOfThis = (s) => dupIds.has(s.id) && findDuplicateStores([editing, s]).length > 0;
+      const preset = (query.merge && others.some((s) => s.id === query.merge) && query.merge) || others.find(isDupOfThis)?.id || '';
+      const n = state.recordsOfStore(editing.id).length;
+      return html`<section class="section">
+        <h2 class="section-title">ほかのお店とまとめる</h2>
+        <div class="card"><div class="field">
+          <p class="field-hint">同じお店が2つ登録されているときに。このお店の記録（${n}件）を選んだお店に移して、このお店は消します。</p>
+          <select class="input select merge-select" data-ref="mergeTarget" aria-label="まとめる先のお店">
+            <option value="">まとめる先のお店を選ぶ…</option>
+            ${others.map((s) => html`<option value="${s.id}" ${s.id === preset ? 'selected' : ''}>${s.name}${isDupOfThis(s) ? '（同じ名前）' : ''}</option>`)}
+          </select>
+          <button type="button" class="btn is-block merge-btn" data-act="merge">まとめる</button>
+        </div></div>
+      </section>`;
+    }
+
+    async function merge() {
+      const targetId = ref('mergeTarget').value;
+      const target = state.store(targetId);
+      if (!target) {
+        toast('まとめる先のお店を選んでください');
+        return;
+      }
+      const n = state.recordsOfStore(editing.id).length;
+      const ok = await ask({
+        title: `「${editing.name}」を「${target.name}」にまとめますか？`,
+        message: `記録 ${n}件が「${target.name}」に移り、「${editing.name}」は消えます。`,
+        buttons: [
+          { label: 'キャンセル', value: false, style: 'cancel' },
+          { label: 'まとめる', value: true, style: 'primary' },
+        ],
+      });
+      if (!ok) return;
+      let undo;
+      try {
+        undo = state.mergeStores(editing.id, target.id);
+      } catch (e) {
+        toast(saveErrorMessage(e));
+        return;
+      }
+      router.resetTo(`/stores/${target.id}`);
+      toast(`「${target.name}」にまとめました`, {
+        actionLabel: '元に戻す',
+        onAction: () => {
+          try {
+            undo();
+          } catch (e) {
+            toast(saveErrorMessage(e));
+          }
+        },
+      });
+    }
+
     function renderNearby() {
       const box = ref('nearbyBox');
       if (!box) return;
@@ -102,6 +161,7 @@ export default {
           </div>
           <p class="section-note">「値札の入力」は、このお店で記録するときの最初の選択です（本体価格が大きく書いてあるお店は税抜がラク）。</p>
         </section>
+        ${editing ? mergeHtml() : ''}
         <div class="actions">
           <button type="submit" class="btn is-primary is-block">${editing ? '更新する' : '追加する'}</button>
           ${editing ? html`<button type="button" class="btn is-danger is-block" data-act="delete">${icons.trash}<span>このお店を削除</span></button>` : ''}
@@ -212,6 +272,9 @@ export default {
           break;
         case 'save':
           save();
+          break;
+        case 'merge':
+          merge();
           break;
         case 'delete':
           remove();

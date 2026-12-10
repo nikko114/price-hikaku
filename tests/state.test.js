@@ -1,0 +1,114 @@
+// state.js（保存まわり）のテスト。localStorage はメモリ上の代わりを使う
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+const mem = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: (k, v) => mem.set(k, String(v)),
+  removeItem: (k) => mem.delete(k),
+};
+
+const state = await import('../js/state.js');
+const { findDuplicateStores } = await import('../js/dedupe.js');
+const saved = (name) => JSON.parse(mem.get(`ph.v1.${name}`) || 'null');
+
+const t = '2026-12-01T00:00:00.000Z';
+function seed() {
+  mem.clear();
+  mem.set('ph.v1.stores', JSON.stringify([
+    { id: 'a1', name: 'イオン 〇〇店', chain: 'イオン', lat: null, lng: null, osmId: null, memo: '火曜が特売', createdAt: t, updatedAt: t },
+    { id: 'a2', name: 'イオン〇〇店', chain: '', lat: 35, lng: 135, osmId: 'way/1', memo: '', createdAt: t, updatedAt: t },
+    { id: 'g', name: '業務スーパー', chain: '', lat: null, lng: null, osmId: null, memo: '', createdAt: t, updatedAt: t },
+  ]));
+  mem.set('ph.v1.products', JSON.stringify([
+    { id: 'p1', name: '鶏むね肉', category: '肉', unitType: 'weight', compareAmount: 100, taxRate: 8, createdAt: t, updatedAt: t },
+    { id: 'p2', name: '豚こま', category: '肉', unitType: 'weight', compareAmount: 100, taxRate: 8, createdAt: t, updatedAt: t },
+    { id: 'p3', name: '牛乳', category: '卵・乳製品', unitType: 'volume', compareAmount: 100, taxRate: 8, createdAt: t, updatedAt: t },
+  ]));
+  mem.set('ph.v1.records', JSON.stringify([
+    { id: 'r1', productId: 'p1', storeId: 'a1', date: '2026-12-01', price: 200, amount: 300, unit: 'g', createdAt: t, updatedAt: t },
+    { id: 'r2', productId: 'p1', storeId: 'a2', date: '2026-12-02', price: 210, amount: 300, unit: 'g', createdAt: t, updatedAt: t },
+    { id: 'r3', productId: 'p3', storeId: 'g', date: '2026-12-02', price: 198, amount: 1, unit: 'L', createdAt: t, updatedAt: t },
+  ]));
+  state.init();
+}
+beforeEach(seed);
+
+test('mergeStores: 記録を移して片方を消す。足りない情報は補う。元に戻せる', () => {
+  const undo = state.mergeStores('a2', 'a1');
+  assert.deepEqual(state.stores().map((s) => s.id).sort(), ['a1', 'g']);
+  assert.deepEqual(state.records().filter((r) => r.storeId === 'a1').map((r) => r.id).sort(), ['r1', 'r2']);
+  const a1 = state.store('a1');
+  assert.equal(a1.name, 'イオン 〇〇店', '名前は残す方のまま');
+  assert.equal(a1.chain, 'イオン');
+  assert.equal(a1.lat, 35);
+  assert.equal(a1.lng, 135);
+  assert.equal(a1.osmId, 'way/1');
+  assert.equal(a1.memo, '火曜が特売');
+  assert.equal(saved('stores').length, 2, '保存もされている');
+  undo();
+  assert.deepEqual(state.stores().map((s) => s.id).sort(), ['a1', 'a2', 'g']);
+  assert.equal(state.record('r2').storeId, 'a2');
+  assert.equal(state.store('a1').lat, null, '補った情報も元どおり');
+  assert.equal(state.mergeStores('a1', 'a1')(), undefined, '同じお店どうしは何もしない');
+});
+
+test('findDuplicateStores: 空白や表記ゆれを無視して同じ名前、または同じ OSM の ID', () => {
+  const pairs = findDuplicateStores([
+    ...state.stores(),
+    { id: 'x', name: 'ｾﾌﾞﾝ-ｲﾚﾌﾞﾝ 本町店' },
+    { id: 'y', name: 'セブンイレブン本町店' },
+    { id: 'z', name: 'まったく別', osmId: 'way/1' },
+  ]);
+  const ids = pairs.map(([a, b]) => [a.id, b.id].sort().join('+')).sort();
+  assert.deepEqual(ids, ['a1+a2', 'a2+z', 'x+y']);
+});
+
+test('saveCategory: 追加・名前の変更（商品もいっしょに）・同じ名前はだめ', () => {
+  state.saveCategory(null, { name: 'ペット用品', taxRate: 10, emoji: '🐶' });
+  assert.ok(state.settings().categories.some((c) => c.name === 'ペット用品' && c.taxRate === 10 && c.emoji === '🐶'));
+  state.saveCategory('肉', { name: 'お肉', taxRate: 8, emoji: '🥩' });
+  const names = state.settings().categories.map((c) => c.name);
+  assert.ok(names.includes('お肉') && !names.includes('肉'));
+  assert.equal(names.indexOf('お肉'), 0, '並び順はそのまま');
+  assert.deepEqual(state.products().filter((p) => p.category === 'お肉').map((p) => p.id), ['p1', 'p2']);
+  assert.equal(state.product('p1').taxRate, 8);
+  assert.throws(() => state.saveCategory(null, { name: '魚', taxRate: 8 }), /もうあります/);
+  assert.throws(() => state.saveCategory('魚', { name: '  ' }), /カテゴリ名/);
+  assert.equal(saved('settings').categories.find((c) => c.name === 'お肉').emoji, '🥩');
+});
+
+test('deleteCategory: 消すと商品は「カテゴリなし」に。元に戻すと位置も商品も戻る', () => {
+  const before = state.settings().categories.map((c) => c.name);
+  const undo = state.deleteCategory('肉');
+  assert.ok(!state.settings().categories.some((c) => c.name === '肉'));
+  assert.equal(state.product('p1').category, '');
+  assert.equal(state.product('p3').category, '卵・乳製品');
+  undo();
+  assert.deepEqual(state.settings().categories.map((c) => c.name), before);
+  assert.equal(state.product('p2').category, '肉');
+});
+
+test('買い物リスト: 同じ商品は1つ。チェック → 消す → 元に戻す', () => {
+  const a = state.addToList({ productId: 'p1' });
+  const again = state.addToList({ productId: 'p1' });
+  assert.equal(again.id, a.id);
+  state.addToList({ name: ' ティッシュ ' });
+  assert.equal(state.listItems().length, 2);
+  assert.equal(state.listItems()[1].name, 'ティッシュ');
+  state.toggleListItem(a.id);
+  assert.equal(state.listItemOfProduct('p1'), null, 'チェック済みは「入っている」に数えない');
+  state.addToList({ productId: 'p1' }); // チェック済みをもう一度入れると、チェックが外れる
+  assert.equal(state.listItemOfProduct('p1').id, a.id);
+  state.toggleListItem(a.id);
+  const undo = state.clearCheckedList();
+  assert.equal(state.listItems().length, 1);
+  undo();
+  assert.equal(state.listItems().length, 2);
+  // 商品を消すとリストからも消え、元に戻すと戻る
+  const undoDel = state.deleteProduct('p1');
+  assert.equal(state.listItems().filter((x) => x.productId === 'p1').length, 0);
+  undoDel();
+  assert.equal(state.listItems().filter((x) => x.productId === 'p1').length, 1);
+});

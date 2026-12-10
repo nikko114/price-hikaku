@@ -121,7 +121,7 @@ export default {
   render(el) {
     const summaries = allSummaries();
     const used = new Set(state.products().map((p) => p.category).filter(Boolean));
-    const order = DEFAULT_CATEGORIES.map((c) => c.name);
+    const order = (state.settings().categories || DEFAULT_CATEGORIES).map((c) => c.name);
     const categories = [...used].sort((a, b) => {
       const ia = order.indexOf(a);
       const ib = order.indexOf(b);

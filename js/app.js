@@ -6,6 +6,7 @@ import { toast } from './ui.js';
 import ProductsView from './views/products.js';
 import ListView from './views/list.js';
 import SavingsView from './views/savings.js';
+import CategoriesView from './views/categories.js';
 import ProductView from './views/product.js';
 import ProductFormView from './views/productForm.js';
 import RecordFormView from './views/recordForm.js';
@@ -32,6 +33,7 @@ const ROUTES = [
   { pattern: /^\/records\/([^/]+)\/edit$/, view: RecordFormView, modal: true, keys: ['id'] },
   { pattern: /^\/calc$/, view: CalcView, tab: 'calc' },
   { pattern: /^\/settings$/, view: SettingsView, tab: 'settings' },
+  { pattern: /^\/settings\/categories$/, view: CategoriesView, tab: 'settings' },
 ];
 
 const viewRoot = document.getElementById('view');

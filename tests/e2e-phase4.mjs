@@ -278,6 +278,97 @@ assert.equal(await page.isChecked('[data-ref="bought"]'), true);
 assert.equal(await page.isVisible('[data-ref="boughtCountBox"]'), true);
 await context.close();
 
+// ================= 3. 重複したお店の統合 =================
+({ context, page } = await newPage());
+const text3 = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ');
+const stores3 = () => page.evaluate(() => JSON.parse(localStorage.getItem('ph.v1.stores')));
+const records3 = () => page.evaluate(() => JSON.parse(localStorage.getItem('ph.v1.records')));
+await page.goto(BASE);
+await page.evaluate(() => {
+  const ss = JSON.parse(localStorage.getItem('ph.v1.stores'));
+  const rs = JSON.parse(localStorage.getItem('ph.v1.records'));
+  ss.push({ ...ss[0], id: 'aeon2', name: 'イオン〇〇店', lat: null, lng: null, memo: '入口が2つ' });
+  rs.push({ ...rs[1], id: 'dup1', storeId: 'aeon2', price: 222 });
+  localStorage.setItem('ph.v1.stores', JSON.stringify(ss));
+  localStorage.setItem('ph.v1.records', JSON.stringify(rs));
+});
+await page.reload();
+step('お店一覧: 同じ名前のお店が2つあれば「まとめる」を提案');
+await page.click('#tabbar [data-tab="stores"]');
+await page.waitForSelector('.notice');
+assert.match(await text3('.notice'), /「イオン〇〇店」と「イオン 〇〇店」/);
+await page.click('.notice a.btn');
+await page.waitForSelector('[data-ref="mergeTarget"]');
+assert.equal(await page.inputValue('[data-ref="mergeTarget"]'), 'aeon', '記録の多いほうが最初から選ばれている');
+await shot('store-merge');
+
+step('まとめる → 記録が移り、片方は消える → 元に戻せる');
+await page.click('[data-act="merge"]');
+await page.click('dialog .dialog-btn.is-primary');
+await page.waitForFunction(() => location.hash === '#/stores/aeon');
+assert.equal((await stores3()).length, 2);
+assert.equal((await records3()).filter((r) => r.storeId === 'aeon').length, 3); // もとの2件＋移ってきた1件
+assert.match(await text3('.view'), /入口が2つ/, 'メモも引き継ぐ');
+await page.click('.toast button');
+await page.waitForFunction(() => JSON.parse(localStorage.getItem('ph.v1.stores')).length === 3);
+assert.equal((await records3()).find((r) => r.id === 'dup1').storeId, 'aeon2');
+await context.close();
+
+// ================= 4. カテゴリ編集 =================
+({ context, page } = await newPage());
+const text4 = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ');
+const products4 = () => page.evaluate(() => JSON.parse(localStorage.getItem('ph.v1.products')));
+await page.goto(`${BASE}#/settings`);
+await page.waitForSelector('a[href="#/settings/categories"]');
+step('設定 → カテゴリと税率');
+await page.click('a[href="#/settings/categories"]');
+await page.waitForSelector('.cat-row');
+assert.equal(await page.locator('.cat-row').count(), 12);
+
+step('名前と絵文字を変える（商品もいっしょに変わる）');
+await page.click('[data-edit="肉"]');
+await page.fill('[data-ref="name"]', 'お肉');
+await page.fill('[data-ref="emoji"]', '🥩');
+await page.click('[data-act="save"]');
+await page.waitForSelector('[data-edit="お肉"]');
+assert.equal((await products4()).find((p) => p.id === 'chicken').category, 'お肉');
+assert.match(await text4('[data-edit="お肉"]'), /お肉 1品/);
+
+step('追加（税率10%）→ 商品フォームのカテゴリにも出る');
+await page.click('[data-act="add"]');
+await page.fill('[data-ref="name"]', 'ペット用品');
+await page.click('[data-seg="tax"] [data-value="10"]');
+await page.click('[data-act="save"]');
+await page.waitForSelector('[data-edit="ペット用品"]');
+assert.match(await text4('[data-edit="ペット用品"]'), /税10%/);
+await shot('categories');
+await page.goto(`${BASE}#/products/new`);
+await page.waitForSelector('[data-cat="ペット用品"]');
+await page.click('[data-cat="ペット用品"]');
+assert.equal(await page.getAttribute('[data-seg="tax"] [data-value="10"]', 'aria-pressed'), 'true', '税率もカテゴリの値に');
+
+step('同じ名前は追加できない');
+await page.goto(`${BASE}#/settings/categories`);
+await page.waitForSelector('[data-act="add"]');
+await page.click('[data-act="add"]');
+await page.fill('[data-ref="name"]', '魚');
+await page.click('[data-act="save"]');
+await page.waitForSelector('.toast');
+assert.match(await text4('.toast'), /「魚」はもうあります/);
+await page.click('[data-act="cancel"]');
+
+step('削除 → 商品は「カテゴリなし」→ 元に戻す');
+await page.click('[data-edit="冷凍食品"]');
+await page.click('[data-act="delete"]');
+await page.click('dialog .dialog-btn.is-danger');
+await page.waitForFunction(() => /「冷凍食品」を削除しました/.test(document.querySelector('.toast')?.innerText || ''));
+assert.equal(await page.locator('[data-edit="冷凍食品"]').count(), 0);
+assert.equal((await products4()).find((p) => p.id === 'udon').category, '');
+await page.click('.toast button');
+await page.waitForSelector('[data-edit="冷凍食品"]');
+assert.equal((await products4()).find((p) => p.id === 'udon').category, '冷凍食品');
+await context.close();
+
 await browser.close();
 if (errors.length) {
   console.error('エラーが出ました:\n' + errors.join('\n'));

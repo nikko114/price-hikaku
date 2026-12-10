@@ -164,6 +164,41 @@ export function deleteStore(id) {
     });
 }
 
+// 同じお店が2つあるとき: from の記録をすべて to に移して from を消す。
+// to に足りない情報（チェーン名・位置・OSM の ID）は from から補い、メモはつなげる。元に戻す関数を返す
+export function mergeStores(fromId, toId) {
+  const from = store(fromId);
+  const to = store(toId);
+  if (!from || !to || fromId === toId) return () => {};
+  const moved = new Set(data.records.filter((r) => r.storeId === fromId).map((r) => r.id));
+  const hasLoc = (s) => Number.isFinite(s.lat) && Number.isFinite(s.lng);
+  batch((d) => {
+    d.records = d.records.map((r) => (moved.has(r.id) ? stamp({ ...r, storeId: toId }, false) : r));
+    d.stores = d.stores
+      .filter((s) => s.id !== fromId)
+      .map((s) =>
+        s.id === toId
+          ? stamp(
+              {
+                ...s,
+                chain: s.chain || from.chain || '',
+                lat: hasLoc(s) ? s.lat : hasLoc(from) ? from.lat : null,
+                lng: hasLoc(s) ? s.lng : hasLoc(from) ? from.lng : null,
+                osmId: s.osmId || from.osmId || null,
+                memo: [...new Set([s.memo, from.memo].filter(Boolean))].join(' / '),
+              },
+              false,
+            )
+          : s,
+      );
+  });
+  return () =>
+    batch((d) => {
+      d.records = d.records.map((r) => (moved.has(r.id) ? stamp({ ...r, storeId: fromId }, false) : r));
+      d.stores = [...d.stores.filter((s) => s.id !== toId && s.id !== fromId), to, from];
+    });
+}
+
 // ---- 記録 ----
 /**
  * 記録を保存する。必要なら新しい商品・お店も一緒に作る（すべて成功するか、何も変えないか）
@@ -255,6 +290,50 @@ export function uncheckAllList() {
   return batch((d) => {
     d.list = d.list.map((x) => (x.checked ? stamp({ ...x, checked: false, checkedAt: null }, false) : x));
   });
+}
+
+// ---- カテゴリ ----
+// oldName が null なら追加。名前を変えたら、そのカテゴリの商品も新しい名前に
+// （税率は新しく商品を作るときの最初の値。作ってある商品の税率は変えない）
+export function saveCategory(oldName, { name, taxRate, emoji }) {
+  const newName = String(name || '').trim();
+  if (!newName) throw new Error('カテゴリ名を入れてください');
+  const list = data.settings.categories || [];
+  if (list.some((c) => c.name === newName && c.name !== oldName)) throw new Error(`「${newName}」はもうあります`);
+  const entry = { name: newName, taxRate: Number(taxRate) === 10 ? 10 : 8, emoji: String(emoji || '').trim() || '📦' };
+  return batch((d) => {
+    const cats = d.settings.categories || [];
+    const i = oldName == null ? -1 : cats.findIndex((c) => c.name === oldName);
+    const next = [...cats];
+    if (i >= 0) next[i] = entry;
+    else next.push(entry);
+    d.settings = { ...d.settings, categories: next };
+    if (oldName != null && oldName !== newName) {
+      d.products = d.products.map((p) => (p.category === oldName ? stamp({ ...p, category: newName }, false) : p));
+    }
+    return entry;
+  });
+}
+
+// カテゴリを消す。そのカテゴリの商品は「カテゴリなし」に。元に戻す関数を返す
+export function deleteCategory(name) {
+  const cats = data.settings.categories || [];
+  const index = cats.findIndex((c) => c.name === name);
+  const removed = index >= 0 ? cats[index] : null;
+  const affected = new Set(data.products.filter((p) => p.category === name).map((p) => p.id));
+  batch((d) => {
+    d.settings = { ...d.settings, categories: (d.settings.categories || []).filter((c) => c.name !== name) };
+    if (affected.size) d.products = d.products.map((p) => (affected.has(p.id) ? stamp({ ...p, category: '' }, false) : p));
+  });
+  return () =>
+    batch((d) => {
+      if (removed && !(d.settings.categories || []).some((c) => c.name === name)) {
+        const next = [...(d.settings.categories || [])];
+        next.splice(Math.min(index, next.length), 0, removed);
+        d.settings = { ...d.settings, categories: next };
+      }
+      if (affected.size) d.products = d.products.map((p) => (affected.has(p.id) && !p.category ? stamp({ ...p, category: name }, false) : p));
+    });
 }
 
 // ---- 設定など ----

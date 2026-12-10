@@ -2139,3 +2139,35 @@ body.no-tabbar #toast-root {
 .row-main.is-wrap .row-meta {
   white-space: normal;
 }
+
+/* ---------- お店の統合・カテゴリ編集 ---------- */
+.merge-btn {
+  margin-top: 10px;
+}
+
+.cat-row .badge {
+  margin-right: 2px;
+}
+
+.cat-editor {
+  background: var(--card);
+}
+
+.cat-edit-row {
+  display: flex;
+  gap: 8px;
+}
+
+.cat-emoji {
+  flex: 0 0 64px;
+}
+
+.cat-emoji .input {
+  text-align: center;
+  font-size: 22px;
+}
+
+.cat-name {
+  flex: 1;
+  min-width: 0;
+}

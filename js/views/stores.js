@@ -7,8 +7,23 @@ import { bestStoreCounts } from '../compare.js';
 import { relativeDay, todayStr } from '../format.js';
 import { allSummaries, segmented, pressSeg } from './common.js';
 import { canAutoLocate, locationEnabled } from './location.js';
+import { findDuplicateStores } from '../dedupe.js';
 
 const ui = { sort: 'recent' }; // 'recent' | 'near'
+
+// 同じお店が2つありそうなら「まとめる」を提案（記録の少ないほうを、多いほうにまとめる）
+function dupHintHtml(recordCount) {
+  const pairs = findDuplicateStores(state.stores());
+  if (!pairs.length) return '';
+  return html`${pairs.slice(0, 3).map(([a, b]) => {
+    const [from, to] = (recordCount.get(a.id) || 0) > (recordCount.get(b.id) || 0) ? [b, a] : [a, b];
+    return html`<div class="notice">
+      <p class="notice-title">🔁 同じお店が2つあるかもしれません</p>
+      <p class="notice-text">「${from.name}」と「${to.name}」。同じお店なら、1つにまとめられます。</p>
+      <div class="notice-actions"><a class="btn is-small is-primary" href="#/stores/${from.id}/edit?merge=${to.id}">まとめる</a></div>
+    </div>`;
+  })}`;
+}
 
 // どのお店が安い？（最安になっている商品数の横棒。1店だけなら棒にせず文で）
 function winnersHtml(counts) {
@@ -67,6 +82,7 @@ export default {
       mount(el, html`
         ${appBar({ title: 'お店', large: true, right: html`<a class="appbar-btn" href="#/stores/new" aria-label="お店を追加">${icons.plus}</a>` })}
         <div class="page">
+          ${dupHintHtml(recordCount)}
           ${stores.length
             ? html`
               ${locationEnabled() ? html`<div class="toolbar">${segmented('sort', [['recent', '最近の記録順'], ['near', '📍 近い順']], ui.sort, { label: '並び替え' })}</div>` : ''}

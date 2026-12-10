@@ -246,6 +246,33 @@ export function deleteRecord(id) {
     });
 }
 
+// ---- 家の在庫 ----
+// value が null なら記録をやめる。0 より小さくはしない
+export function setStock(productId, value) {
+  return batch((d) => {
+    d.products = d.products.map((p) => {
+      if (p.id !== productId) return p;
+      if (value == null) return stamp({ ...p, stock: null, stockMin: null, stockUpdatedAt: null }, false);
+      const v = Math.max(0, Math.round(Number(value) * 10) / 10);
+      return Number.isFinite(v) ? stamp({ ...p, stock: v, stockUpdatedAt: new Date().toISOString() }, false) : p;
+    });
+  });
+}
+
+export function adjustStock(productId, delta) {
+  const p = product(productId);
+  if (!p) return null;
+  return setStock(productId, (Number.isFinite(p.stock) ? p.stock : 0) + Number(delta));
+}
+
+export function setStockMin(productId, min) {
+  return batch((d) => {
+    d.products = d.products.map((p) =>
+      p.id === productId ? stamp({ ...p, stockMin: min == null || min === '' ? null : Math.max(0, Number(min)) }, false) : p,
+    );
+  });
+}
+
 // ---- 買い物リスト ----
 // 商品（productId）か、まだ登録していないもののメモ（name）を入れる。同じ商品は1つだけ
 export function addToList({ productId = null, name = '' }) {

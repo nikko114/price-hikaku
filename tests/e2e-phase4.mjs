@@ -111,7 +111,7 @@ await page.press('[data-ref="addq"]', 'Enter'); // ぴったりの名前なら E
 await page.fill('[data-ref="addq"]', 'ティッシュ');
 await page.press('[data-ref="addq"]', 'Enter'); // 商品にないものはメモとして
 await page.waitForFunction(() => document.querySelectorAll('[data-toggle]').length === 3);
-assert.match(await text('.seg-tabs'), /買い物リスト\s*3/);
+assert.match(await text('.seg-tabs'), /リスト\s*3/);
 
 step('商品ページの「買い物リストに入れる」');
 await page.goto(`${BASE}#/products/egg`);
@@ -135,7 +135,7 @@ await shot('list');
 step('買ったらチェック → 「買ったもの」へ。数が減る');
 await page.click('[aria-label="鶏むね肉を買った"]');
 await page.waitForSelector('.list-item.is-done');
-assert.match(await text('.seg-tabs'), /買い物リスト\s*3/);
+assert.match(await text('.seg-tabs'), /リスト\s*3/);
 assert.match(await text('.view'), /✓ 買ったもの（1）/);
 assert.equal(await page.locator('.list-item.is-done a.link-btn', { hasText: '記録' }).count(), 1);
 await shot('list-checked');

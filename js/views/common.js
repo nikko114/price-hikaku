@@ -5,6 +5,7 @@ import { categoryEmoji } from '../defaults.js';
 import { summarize, groupBy } from '../compare.js';
 import { todayStr } from '../format.js';
 import * as state from '../state.js';
+import { isLow } from '../stock.js';
 
 // 商品の写真（なければカテゴリの絵文字 or 名前の1文字目）
 export function thumb(product, { size = '' } = {}) {
@@ -50,10 +51,12 @@ export function allSummaries() {
 // 商品タブの上の「商品｜買い物リスト」切り替え（履歴を増やさないよう置き換えで移る）
 export function productsTabs(active) {
   const n = state.listItems().filter((x) => !x.checked).length;
+  const low = state.products().filter(isLow).length;
   const cur = (name) => (active === name ? raw(' aria-current="page"') : '');
-  return html`<nav class="seg-tabs" aria-label="商品と買い物リスト">
+  return html`<nav class="seg-tabs" aria-label="商品・買い物リスト・家の在庫">
     <a href="#/" data-replace="true"${cur('products')}>商品</a>
-    <a href="#/list" data-replace="true"${cur('list')}>買い物リスト${n ? html`<span class="count-badge" aria-label="${n}品">${n}</span>` : ''}</a>
+    <a href="#/list" data-replace="true"${cur('list')}>リスト${n ? html`<span class="count-badge" aria-label="${n}品">${n}</span>` : ''}</a>
+    <a href="#/stock" data-replace="true"${cur('stock')}>在庫${low ? html`<span class="count-badge is-warn" aria-label="少ないもの${low}品">${low}</span>` : ''}</a>
   </nav>`;
 }
 

@@ -21,6 +21,7 @@ node tests/e2e.mjs            # 画面の通しテスト（Playwright + Chromium
 node tests/e2e-geo.mjs        # 位置情報まわりの画面テスト（現在地と地図データの応答は固定）
 node tests/e2e-chart.mjs      # グラフの画面テスト（数か月分のデータを入れて確認）
 node tests/e2e-phase4.mjs     # 便利機能（買い物リストなど）の画面テスト
+node tests/e2e-stock-swipe.mjs # 家の在庫・横スワイプ・固定した上のバーの画面テスト
 node tools/make-icons.mjs     # アイコンの作り直し
 ```
 

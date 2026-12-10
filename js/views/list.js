@@ -10,6 +10,18 @@ import { matchScore } from '../search.js';
 import { todayStr, fmtDate, fmtAmount, fmtPrice, unitPriceText, diffAmountText } from '../format.js';
 import { thumb, storeName, productsTabs } from './common.js';
 import { canAutoLocate } from './location.js';
+import { isLow, stockUnitOf, fmtStock } from '../stock.js';
+
+// 在庫が少ないのに、まだリストに入っていないもの
+function lowStockHint() {
+  const low = state.products().filter((p) => isLow(p) && !state.listItemOfProduct(p.id));
+  if (!low.length) return '';
+  return html`<div class="notice">
+    <p class="notice-title">🏠 家の在庫が少ないもの（${low.length}）</p>
+    <p class="notice-text">${low.slice(0, 5).map((p) => `${p.name}（あと${fmtStock(p.stock)}${stockUnitOf(p)}）`).join('、')}${low.length > 5 ? ' ほか' : ''}</p>
+    <div class="notice-actions"><button type="button" class="btn is-small is-primary" data-act="add-low">リストに入れる</button></div>
+  </div>`;
+}
 
 // 画面を作り直しても残すもの
 const ui = { query: '', refocus: false, hereStoreId: null };
@@ -91,6 +103,7 @@ export default {
         ${appBar({ title: '買い物リスト', large: true })}
         <div class="page">
           ${productsTabs('list')}
+          ${lowStockHint()}
           <div class="card add-box">
             <div class="field">
               <label class="search is-boxed">
@@ -199,6 +212,11 @@ export default {
       }
       const act = t.closest('[data-act]')?.dataset.act;
       if (act === 'add-memo') addMemo();
+      if (act === 'add-low') {
+        run(() => {
+          for (const p of state.products().filter((x) => isLow(x) && !state.listItemOfProduct(x.id))) state.addToList({ productId: p.id });
+        });
+      }
       if (act === 'uncheck-all') run(() => state.uncheckAllList());
       if (act === 'clear-done') {
         run(

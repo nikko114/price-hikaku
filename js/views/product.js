@@ -11,6 +11,31 @@ import {
 import { compareUnitText, UNIT_TYPES, qtyPerYen, baseUnitLabel } from '../units.js';
 import { thumb, priceTag, segmented, pressSeg, notFound, storeName } from './common.js';
 import { lineChart, assignSlots, dateToMs, tickDecimals } from '../chart.js';
+import { isTracked, isLow, stockUnitOf, fmtStock } from '../stock.js';
+import { stockStepper, handleStockClick } from './stock.js';
+
+function stockCardHtml(product) {
+  if (!isTracked(product)) {
+    return html`<section class="section"><button type="button" class="btn is-block is-tonal" data-act="stock-start">🏠 家の在庫を記録する</button></section>`;
+  }
+  const unit = stockUnitOf(product);
+  return html`<section class="section">
+    <div class="card stock-card${isLow(product) ? ' is-low' : ''}">
+      <div class="field field-inline">
+        <span class="field-label">🏠 家にある${isLow(product) ? html` <span class="badge is-warn">少ない</span>` : ''}</span>
+        ${stockStepper(product)}
+      </div>
+      <div class="field field-inline">
+        <label class="field-label" for="stock-min">これ以下で知らせる</label>
+        <select id="stock-min" class="input select is-short" data-ref="stockMin">
+          <option value="">知らせない</option>
+          ${[0, 1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => html`<option value="${n}" ${product.stockMin === n ? 'selected' : ''}>${n}${unit}以下</option>`)}
+        </select>
+      </div>
+      <div class="field"><button type="button" class="link-btn is-small" data-act="stock-stop">在庫の記録をやめる</button></div>
+    </div>
+  </section>`;
+}
 
 // 価格推移の期間（画面を作り直しても残す）
 const ui = { period: 'all' };
@@ -117,6 +142,8 @@ export default {
           </div>
         </div>
 
+        ${stockCardHtml(product)}
+
         <section class="section">
           <div class="section-head">
             <h2 class="section-title">お店ランキング</h2>
@@ -201,7 +228,16 @@ export default {
         if (v && v !== state.settings().priceDisplay) state.updateSettings({ priceDisplay: v });
         return;
       }
+      if (handleStockClick(e)) return;
       const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'stock-start' || act === 'stock-stop') {
+        try {
+          state.setStock(product.id, act === 'stock-start' ? 0 : null);
+        } catch (err) {
+          toast(saveErrorMessage(err));
+        }
+        return;
+      }
       if (act === 'list-add') {
         try {
           state.addToList({ productId: product.id });
@@ -227,6 +263,15 @@ export default {
         ui.period = chip.dataset.period;
         for (const c of el.querySelectorAll('[data-period]')) c.setAttribute('aria-pressed', String(c === chip));
         drawTrend();
+      }
+    });
+
+    el.addEventListener('change', (e) => {
+      if (e.target.dataset.ref !== 'stockMin') return;
+      try {
+        state.setStockMin(product.id, e.target.value === '' ? null : Number(e.target.value));
+      } catch (err) {
+        toast(saveErrorMessage(err));
       }
     });
 

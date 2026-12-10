@@ -10,6 +10,7 @@ import { thumb, priceTag, allSummaries, storeName, productsTabs } from './common
 import * as geo from '../geo.js';
 import { canAutoLocate } from './location.js';
 import { savingsTile } from './savings.js';
+import { isTracked, isLow, stockUnitOf, fmtStock } from '../stock.js';
 
 // 画面を作り直しても検索条件は残す
 const ui = { query: '', category: '', sort: 'recent' };
@@ -63,6 +64,11 @@ function sortItems(items) {
   });
 }
 
+function stockBadge(p) {
+  if (!isTracked(p)) return '';
+  return html` <span class="badge ${isLow(p) ? 'is-warn' : 'is-stock'}">🏠 ${fmtStock(p.stock)}${stockUnitOf(p)}</span>`;
+}
+
 function rowHtml(sum, mode, today) {
   const p = sum.product;
   const best = sum.best;
@@ -72,8 +78,8 @@ function rowHtml(sum, mode, today) {
       <span class="row-title">${p.name}</span>
       ${best
         ? html`<span class="row-sub">最安 <strong>${storeName(best.storeId)}</strong>${best.stale ? html` <span class="badge is-stale">古い</span>` : ''}${best.saleOnly ? html` <span class="badge is-sale">特売</span>` : ''}</span>
-           <span class="row-meta">${sum.stores.length}店舗 ・ ${relativeDay(sum.latest.record.date, today)}</span>`
-        : html`<span class="row-sub">まだ記録がありません</span>`}
+           <span class="row-meta">${sum.stores.length}店舗 ・ ${relativeDay(sum.latest.record.date, today)}${stockBadge(p)}</span>`
+        : html`<span class="row-sub">まだ記録がありません${stockBadge(p)}</span>`}
     </span>
     ${best ? html`<span class="row-end">${priceTag(best.rankPrice, p, mode)}</span>` : ''}
     ${icons.chevron}

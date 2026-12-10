@@ -112,3 +112,22 @@ test('買い物リスト: 同じ商品は1つ。チェック → 消す → 元�
   undoDel();
   assert.equal(state.listItems().filter((x) => x.productId === 'p1').length, 1);
 });
+
+test('在庫: 記録をはじめる・増減（0未満にはしない）・知らせる数・やめる', () => {
+  assert.equal(state.product('p3').stock, undefined);
+  state.setStock('p3', 0);
+  assert.equal(state.product('p3').stock, 0);
+  assert.ok(state.product('p3').stockUpdatedAt);
+  state.adjustStock('p3', 2);
+  state.adjustStock('p3', -5);
+  assert.equal(state.product('p3').stock, 0, '0 より小さくならない');
+  state.adjustStock('p3', 1.25);
+  assert.equal(state.product('p3').stock, 1.3, '小数は1桁に丸める');
+  state.setStockMin('p3', 1);
+  assert.equal(state.product('p3').stockMin, 1);
+  state.setStockMin('p3', '');
+  assert.equal(state.product('p3').stockMin, null);
+  state.setStock('p3', null);
+  assert.equal(state.product('p3').stock, null);
+  assert.equal(saved('products').find((p) => p.id === 'p3').stock, null);
+});

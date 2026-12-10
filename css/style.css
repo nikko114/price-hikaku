@@ -134,8 +134,35 @@ body.no-tabbar #tabbar {
 
 /* 画面を開いたときのふわっと表示は中身だけ。上のバーは最初から不透明のままにする
    （iOS 26 は、上端にある不透明なバーを見つけられないとステータスバーの下をぼかして暗くするため） */
+.view {
+  padding-top: calc(var(--safe-top) + 48px); /* 固定した上のバーのぶん */
+}
+
 .view > .page {
   animation: view-in 0.18s ease-out;
+}
+
+/* 横スワイプで切り替えたときは、その向きから入ってくる */
+.view.slide-from-right > .page {
+  animation: slide-from-right 0.22s ease-out;
+}
+
+.view.slide-from-left > .page {
+  animation: slide-from-left 0.22s ease-out;
+}
+
+@keyframes slide-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(36%);
+  }
+}
+
+@keyframes slide-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-36%);
+  }
 }
 
 #statusbar-bg {
@@ -163,8 +190,11 @@ body.no-tabbar #tabbar {
 
 /* ---------- 上のバー ---------- */
 .appbar {
-  position: sticky;
+  /* sticky だと iPhone で上に引っぱったとき一緒に下がってくるので、画面に固定する */
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
   z-index: 10;
   background: var(--appbar-bg);
   color: var(--appbar-text);
@@ -2170,4 +2200,76 @@ body.no-tabbar #toast-root {
 .cat-name {
   flex: 1;
   min-width: 0;
+}
+
+/* ---------- 家の在庫 ---------- */
+.count-badge.is-warn {
+  background: var(--warn);
+}
+
+.badge.is-stock {
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.seg-tabs a {
+  white-space: nowrap;
+}
+
+.stock-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 8px 10px 8px 16px;
+}
+
+.stock-row .thumb {
+  width: 40px;
+  height: 40px;
+  font-size: 20px;
+}
+
+.stock-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.stock-list-btn {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.stock-row.is-low .stock-count strong,
+.stock-card.is-low .stock-count strong {
+  color: var(--warn);
+}
+
+.stock-count {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 1px;
+  min-width: 52px;
+  min-height: 40px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-count strong {
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.stock-unit {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.stock-count:active {
+  background: var(--fill);
 }

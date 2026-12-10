@@ -10,6 +10,7 @@ import {
 } from '../units.js';
 import { summarize, judge, byNewest } from '../compare.js';
 import { savingsOf } from '../savings.js';
+import { isTracked, stockUnitOf, stockIncrementOf, fmtStock } from '../stock.js';
 import {
   todayStr, isValidDateStr, fmtDate, relativeDay, fmtPrice, perText, unitPriceText, diffAmountText, fmtPercent,
 } from '../format.js';
@@ -69,6 +70,7 @@ export default {
       isSale: false,
       bought: false, // 買った（節約メーターに入れる）
       boughtCount: '1',
+      addStock: true, // 買ったら家の在庫に足す（在庫を記録している商品だけ）
       note: '',
     };
 
@@ -450,12 +452,29 @@ export default {
       mount(ref('unit'), unitOptionsHtml());
       ref('unit').value = f.unit;
     }
+    // 在庫を記録している商品を「買った」なら、在庫に足すか選べる（新しい記録のときだけ）
+    function stockOfferHtml() {
+      const p = currentProduct();
+      if (editing || !f.bought || !p || !isTracked(p)) return '';
+      const n = stockIncrementOf({ amount: parseNumber(f.amount), packCount: f.pack === '' ? 1 : parseNumber(f.pack), boughtCount: boughtCount() }, p);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      return html`<label class="check-line"><input type="checkbox" data-ref="addStock" ${f.addStock ? 'checked' : ''}> 🏠 家の在庫に +${fmtStock(n)}${stockUnitOf(p)} する（いま ${fmtStock(p.stock)}${stockUnitOf(p)}）</label>`;
+    }
+
+    function renderStockOffer() {
+      const box = ref('stockBox');
+      if (!box) return;
+      mount(box, stockOfferHtml());
+      box.hidden = !box.innerHTML.trim();
+    }
+
     function renderVerdict() {
       const v = verdictHtml();
       const box = ref('verdict');
       box.className = `verdict ${v.cls}`;
       mount(box, v.body);
       mount(ref('taxHint'), taxHintHtml());
+      renderStockOffer();
     }
     function syncAmountInputs() {
       ref('amount').value = f.amount;
@@ -534,6 +553,7 @@ export default {
                   <button type="button" class="icon-btn" data-act="count-inc" aria-label="1つ増やす">＋</button>
                 </span>
               </div>
+              <div class="field" data-ref="stockBox"></div>
               <div class="field">
                 <label class="field-label" for="f-note">メモ（銘柄・産地など）</label>
                 <input id="f-note" class="input" data-ref="note" value="${f.note}" placeholder="例: トップバリュ、国産" enterkeyhint="done">
@@ -690,6 +710,15 @@ export default {
           toast(saveErrorMessage(e));
           return;
         }
+        // 買ったら家の在庫に足す
+        if (!editing && f.bought && f.addStock && p && isTracked(p)) {
+          const n = stockIncrementOf(record, p);
+          try {
+            state.adjustStock(p.id, n);
+          } catch (e) {
+            console.error(e);
+          }
+        }
         requestPersistOnce();
 
         if (continueSameStore) {
@@ -768,6 +797,8 @@ export default {
         renderVerdict();
       } else if (name === 'storeSelect' && e.target.value) {
         pickStore(e.target.value);
+      } else if (name === 'addStock') {
+        f.addStock = e.target.checked;
       } else if (name === 'newStoreUseLoc') {
         f.newStoreUseLoc = e.target.checked;
       } else if (name === 'photo') {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  eanCheckDigit, isValidEan, normalizeJan, looksLikeJan, eanModules,
+  eanCheckDigit, isValidEan, normalizeJan, looksLikeJan, isInStoreCode, eanModules,
   decodeLine, decodeRuns, reverseRuns, runsByThreshold, runsByEdges, scanLuma, lumaFromRgba, createVoter,
 } from '../js/barcode.js';
 
@@ -127,6 +127,23 @@ test('normalizeJan: 全角・空白・ハイフン・UPC-A', () => {
   assert.equal(looksLikeJan('4901234567894'), true);
   assert.equal(looksLikeJan('49012'), false);
   assert.equal(looksLikeJan('牛乳'), false);
+});
+
+test('isInStoreCode: お店の中だけのバーコード（量り売りなど）', () => {
+  const full = (head) => head + eanCheckDigit(head);
+  assert.equal(isInStoreCode(full('021234500198')), true);
+  assert.equal(isInStoreCode(full('041234500198')), true);
+  assert.equal(isInStoreCode(full('200000101010')), true);
+  assert.equal(isInStoreCode(full('290000101010')), true);
+  assert.equal(isInStoreCode(full('2' + '1'.repeat(6))), true); // EAN-8
+  assert.equal(isInStoreCode(full('0' + '1'.repeat(6))), true);
+  assert.equal(isInStoreCode('4901234567894'), false);
+  assert.equal(isInStoreCode('96385074'), false);
+  assert.equal(isInStoreCode(full('4912345')), false);
+  assert.equal(isInStoreCode('0036000291452'), false); // UPC-A（アメリカの商品）
+  assert.equal(isInStoreCode('4512345678906'), false);
+  assert.equal(isInStoreCode(''), false);
+  assert.equal(isInStoreCode(null), false);
 });
 
 test('eanModules: 長さとガード', () => {

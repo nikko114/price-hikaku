@@ -11,6 +11,7 @@ import { thumb, storeName, productsTabs, allSummaries, summaryMap, productSort, 
 import { productComparator } from '../sorting.js';
 import { canAutoLocate } from './location.js';
 import { isLow, stockOf, stockUnitOf, fmtStock } from '../stock.js';
+import { barcodeEntry, recordSizeKey } from '../sizes.js';
 
 // 画面を作り直しても残すもの
 const ui = { query: '', refocus: false, hereStoreId: null };
@@ -43,7 +44,8 @@ function subLines(entry, mode, today) {
   if (!best) return { sub: 'まだ値段の記録がありません', hereLine: '' };
   const r = best.ref.record;
   const t = unitPriceText(best.rankPrice, p, mode);
-  const sub = html`${t.value}<span class="price-unit">${t.suffix}</span> ・ ${fmtAmount(r)} ${fmtPrice(r.price)} ・ ${fmtDate(r.date, today)}${best.stale ? html` <span class="badge is-stale">古い</span>` : ''}`;
+  const label = barcodeEntry(p, recordSizeKey(r, p))?.label || ''; // 「詰め替え」など、どのサイズを買うと安いか
+  const sub = html`${t.value}<span class="price-unit">${t.suffix}</span> ・ ${label ? `${label} ` : ''}${fmtAmount(r)} ${fmtPrice(r.price)} ・ ${fmtDate(r.date, today)}${best.stale ? html` <span class="badge is-stale">古い</span>` : ''}`;
   let hereLine = '';
   if (here && here.storeId !== best.storeId) {
     const d = diffAmountText(here.rankPrice, best.rankPrice, p, mode);

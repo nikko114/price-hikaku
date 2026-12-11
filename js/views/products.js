@@ -14,6 +14,7 @@ import { canAutoLocate } from './location.js';
 import { savingsTile } from './savings.js';
 import { isStockShown, isLow, stockOf, stockUnitOf, fmtStock } from '../stock.js';
 import { productComparator } from '../sorting.js';
+import { barcodeEntries } from '../sizes.js';
 
 // 画面を作り直しても検索条件は残す（並び順は設定に保存して、リスト・在庫と共通）
 // here: 最後にわかった「近くにいるお店」（描き直すときに、待たずにすぐ出す。2分たったら使わない）
@@ -85,7 +86,7 @@ function renderList(listEl, summaries) {
   const today = todayStr();
   const filtered = summaries.filter((s) => {
     if (ui.category && s.product.category !== ui.category) return false;
-    return matches(ui.query, s.product.name, s.product.category, s.product.memo, ...(s.product.barcodes || []));
+    return matches(ui.query, s.product.name, s.product.category, s.product.memo, ...barcodeEntries(s.product).flatMap((e) => [e.code, e.label]));
   });
   if (!filtered.length) {
     mount(listEl, html`<li class="list-empty">「${ui.query || ui.category}」に合う商品はありません</li>`);
@@ -101,7 +102,7 @@ async function scanFromHome() {
   if (!code) return;
   const p = state.productByBarcode(code);
   if (p) {
-    router.navigate(`/products/${p.id}`);
+    router.navigate(`/products/${p.id}?size=${code}`); // そのサイズ（JAN）の比べ方で開く
     return;
   }
   const v = await ask({

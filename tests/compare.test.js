@@ -112,3 +112,49 @@ test('bestStoreCounts / byNewest / groupBy', () => {
   assert.deepEqual(sorted, ['2026-11-01', '2026-10-28', '2026-09-12', '2026-08-18', '2026-07-01']);
   assert.equal(groupBy(records, (r) => r.storeId).get('aeon').length, 3);
 });
+
+test('summarize: サイズ違い（JAN 違い）は、サイズごとの最新の価格でいちばん安いサイズを使う', () => {
+  const soap = {
+    id: 'p9', name: '洗剤', unitType: 'volume', compareAmount: 100, taxRate: 10,
+    barcodes: [
+      { code: '4901234567894', amount: 400, unit: 'ml', packCount: 1, label: '本体' },
+      { code: '4512345678906', amount: 360, unit: 'ml', packCount: 1, label: '詰め替え' },
+    ],
+  };
+  const r = (o) => rec({ productId: 'p9', taxRate: 10, ...o });
+  const rs = [
+    r({ storeId: 'a', date: '2026-10-30', price: 400, amount: 400, unit: 'ml', jan: '4901234567894' }), // 本体 100
+    r({ storeId: 'a', date: '2026-10-20', price: 288, amount: 360, unit: 'ml', jan: '4512345678906' }), // 詰め替え 80
+    r({ storeId: 'a', date: '2026-10-25', price: 252, amount: 360, unit: 'ml', jan: '4512345678906', isSale: true }), // 特売 70
+    r({ storeId: 'b', date: '2026-10-29', price: 306, amount: 360, unit: 'ml' }), // バーコードなしでも 360ml → 詰め替え 85
+    r({ storeId: 'b', date: '2026-10-01', price: 270, amount: 360, unit: 'ml', jan: '4512345678906' }), // 古い詰め替え 75
+    r({ storeId: 'c', date: '2026-10-28', price: 380, amount: 400, unit: 'ml' }), // バーコードなしの 400ml → 本体 95
+    r({ storeId: 'c', date: '2026-06-01', price: 216, amount: 360, unit: 'ml', jan: '4512345678906' }), // 古すぎる詰め替え 60
+  ];
+  const s = summarize(soap, rs, { today: TODAY, staleDays: 60 });
+  const a = s.stores.find((x) => x.storeId === 'a');
+  assert.equal(a.sizeKey, '4512345678906', 'お店 a は詰め替えがいちばん安い');
+  assert.equal(a.sizeCount, 2);
+  assert.ok(Math.abs(a.rankPrice - 80) < 1e-9);
+  assert.ok(Math.abs(a.recentSale.unitPrice - 70) < 1e-9, '詰め替えの新しい特売を併記');
+  assert.equal(a.count, 3);
+  assert.equal(a.latest.record.jan, '4901234567894', 'latest はサイズに関係なくいちばん新しい記録');
+  const b = s.stores.find((x) => x.storeId === 'b');
+  assert.equal(b.sizeCount, 1, 'バーコードなしの 360ml も詰め替えとして数える');
+  assert.ok(Math.abs(b.rankPrice - 85) < 1e-9, '同じサイズなら最新の価格');
+  const c = s.stores.find((x) => x.storeId === 'c');
+  assert.equal(c.sizeKey, '4901234567894', '古すぎるサイズより、新しい記録のあるサイズ');
+  assert.ok(Math.abs(c.rankPrice - 95) < 1e-9);
+  assert.equal(c.stale, false);
+  assert.deepEqual(s.stores.map((x) => x.storeId), ['a', 'b', 'c']);
+});
+
+test('summarize: バーコードのない商品（量り売り）は今までどおり最新の通常価格', () => {
+  const rs = [
+    rec({ storeId: 'a', date: '2026-10-30', price: 330, amount: 312, unit: 'g' }),
+    rec({ storeId: 'a', date: '2026-10-20', price: 200, amount: 287, unit: 'g' }),
+  ];
+  const s = summarize(chicken, rs, { today: TODAY });
+  assert.equal(s.stores[0].sizeCount, 1);
+  assert.equal(s.stores[0].ref.record.price, 330);
+});

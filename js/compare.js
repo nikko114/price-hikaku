@@ -1,6 +1,7 @@
 // お店ランキング・最安・判定（DOM に触らない純粋関数）
 import { unitPrice, unitTypeOf } from './units.js';
 import { daysBetween } from './format.js';
+import { recordSizeKey } from './sizes.js';
 
 export function groupBy(items, keyFn) {
   const map = new Map();
@@ -24,6 +25,8 @@ export function byNewest(a, b) {
 /**
  * 1つの商品について、お店ごとの状況をまとめる。
  * - お店の比較には「各お店の最新の通常価格（特売を除く）」を使う。特売しかないお店は最新の特売価格
+ * - サイズ違い（JAN 違い）があるときは、サイズごとに最新の価格を出して、そのお店でいちばん安いサイズで比べる
+ *   （古すぎる記録しかないサイズは、新しい記録のあるサイズより後回し）
  * - stores は安い順
  */
 export function summarize(product, records, { today, staleDays = 60 } = {}) {
@@ -37,25 +40,42 @@ export function summarize(product, records, { today, staleDays = 60 } = {}) {
   for (const x of priced) {
     let s = byStore.get(x.record.storeId);
     if (!s) {
-      s = { storeId: x.record.storeId, latest: x, latestRegular: null, min: x, count: 0 };
+      s = { storeId: x.record.storeId, latest: x, min: x, count: 0, sizes: new Map() };
       byStore.set(x.record.storeId, s);
     }
     s.count += 1;
-    if (!s.latestRegular && !x.record.isSale) s.latestRegular = x;
     if (x.unitPrice < s.min.unitPrice) s.min = x;
+    const key = recordSizeKey(x.record, product);
+    let g = s.sizes.get(key);
+    if (!g) {
+      g = { key, latest: x, latestRegular: null };
+      s.sizes.set(key, g);
+    }
+    if (!g.latestRegular && !x.record.isSale) g.latestRegular = x;
   }
 
+  const ageOf = (x) => (today ? daysBetween(x.record.date, today) : 0);
   const stores = [...byStore.values()]
-    .map((s) => {
-      const ref = s.latestRegular || s.latest;
-      const daysAgo = today ? daysBetween(ref.record.date, today) : 0;
+    .map(({ sizes, ...s }) => {
+      // サイズごとの比較用の記録 → 新しいものを優先して、いちばん安いサイズ
+      const groups = [...sizes.values()].map((g) => {
+        const ref = g.latestRegular || g.latest;
+        return { ...g, ref, stale: ageOf(ref) > staleDays };
+      });
+      const fresh = groups.filter((g) => !g.stale);
+      const pick = (fresh.length ? fresh : groups).reduce((a, b) => (b.ref.unitPrice < a.ref.unitPrice ? b : a));
+      const ref = pick.ref;
+      const daysAgo = ageOf(ref);
       return {
         ...s,
+        latestRegular: pick.latestRegular,
         ref, // 比較に使う記録
+        sizeKey: pick.key, // そのサイズ（JAN。バーコードで分けられないものは ''）
+        sizeCount: groups.length,
         rankPrice: ref.unitPrice,
-        saleOnly: !s.latestRegular,
+        saleOnly: !pick.latestRegular,
         // 通常価格より新しい特売があれば併記する
-        recentSale: s.latest !== ref && s.latest.record.isSale ? s.latest : null,
+        recentSale: pick.latest !== ref && pick.latest.record.isSale ? pick.latest : null,
         daysAgo,
         stale: daysAgo > staleDays,
       };

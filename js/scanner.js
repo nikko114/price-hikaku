@@ -3,7 +3,7 @@
 // 読み取りは js/barcode.js（自前）。ブラウザに BarcodeDetector があればそちらを使う
 import { html, mount } from './ui.js';
 import { icons } from './icons.js';
-import { scanLuma, lumaFromRgba, createVoter, normalizeJan } from './barcode.js';
+import { scanLuma, lumaFromRgba, createVoter, normalizeJan, isInStoreCode } from './barcode.js';
 
 const FRAME_INTERVAL_MS = 80;
 const MAX_SCAN_WIDTH = 1280; // カメラの画像はこの幅まで縮めて読む
@@ -103,8 +103,12 @@ function cameraErrorText(err) {
   return 'カメラを開けませんでした。写真から読むか、番号を入力してください';
 }
 
+// お店の中だけのバーコードを読んだときの説明
+export const IN_STORE_MESSAGE = 'お店の中だけのバーコードです（量り売りの肉・魚・野菜など、毎回番号が変わります）。商品の登録には使えません';
+
 /**
  * バーコードを読む画面を開く
+ * お店の中だけのバーコード（量り売りの肉・野菜など。毎回番号が変わる）は、登録に使えないので受け付けない
  * @param {{title?:string, note?:string}} opts note: 枠の下に出す説明
  * @returns {Promise<string|null>}
  */
@@ -154,6 +158,7 @@ export function scanBarcode({ title = 'バーコードを読み取る', note = '
     let track = null;
     let zoom = null; // { min, max, value }（ズームできるカメラだけ）
     let torch = false;
+    let lastRejected = null;
 
     function setMsg(text, kind = '') {
       const m = ref('msg');
@@ -292,13 +297,23 @@ export function scanBarcode({ title = 'バーコードを読み取る', note = '
       } catch (err) {
         console.warn('読み取りに失敗', err);
       }
-      if (code) return finish(code);
+      if (code && accept(code)) return finish(code);
       if (finished || !stream) return;
       if (!typing && startedAt && Date.now() - startedAt > SLOW_HINT_MS) {
         setMsg('読めないときは、少し離してピントを合わせるか、明るい所で試してください');
         startedAt = 0;
       }
       timer = setTimeout(tick, FRAME_INTERVAL_MS);
+    }
+
+    // お店の中だけのバーコードなら、知らせて読み続ける
+    function accept(code) {
+      if (!isInStoreCode(code)) return true;
+      setMsg(IN_STORE_MESSAGE, 'warn');
+      if (lastRejected !== code) navigator.vibrate?.([30, 60, 30]);
+      lastRejected = code;
+      startedAt = 0;
+      return false;
     }
 
     function finish(code) {
@@ -319,8 +334,9 @@ export function scanBarcode({ title = 'バーコードを読み取る', note = '
       setMsg('写真を読んでいます…');
       try {
         const code = await scanImageFile(file);
-        if (code) finish(code);
-        else setMsg('この写真からはバーコードを読めませんでした。バーコードが大きく、ぼけずに写るように撮ってください', 'warn');
+        if (code) {
+          if (accept(code)) finish(code);
+        } else setMsg('この写真からはバーコードを読めませんでした。バーコードが大きく、ぼけずに写るように撮ってください', 'warn');
       } catch (err) {
         console.warn(err);
         setMsg('この写真は読み込めませんでした', 'warn');
@@ -368,8 +384,9 @@ export function scanBarcode({ title = 'バーコードを読み取る', note = '
     dlg.addEventListener('submit', (e) => {
       e.preventDefault();
       const code = normalizeJan(ref('typeInput').value);
-      if (code) finish(code);
-      else setMsg('番号が正しくありません。バーコードの下の数字（8桁か13桁）を、そのまま入れてください', 'warn');
+      if (code) {
+        if (accept(code)) finish(code);
+      } else setMsg('番号が正しくありません。バーコードの下の数字（8桁か13桁）を、そのまま入れてください', 'warn');
     });
 
     dlg.showModal();

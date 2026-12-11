@@ -232,6 +232,13 @@ function setupGlobalActions() {
       router.back(btn.dataset.fallback || '/');
     }
   });
+  // 指で操作するとき、長押しのメニュー（Android など）を出さない。入力欄と、大きく見ている写真はそのまま
+  // （iPhone の長押しメニューは CSS の -webkit-touch-callout で止めている）
+  document.addEventListener('contextmenu', (e) => {
+    if (!matchMedia('(pointer: coarse)').matches) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable="true"], .photo-viewer img')) return;
+    e.preventDefault();
+  });
 }
 
 function setupServiceWorker() {

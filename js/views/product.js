@@ -5,6 +5,7 @@ import { icons } from '../icons.js';
 import * as state from '../state.js';
 import * as images from '../images.js';
 import { summarize } from '../compare.js';
+import { barcodeEntries, barcodeEntry, sizeText, recordSizeKey } from '../sizes.js';
 import {
   todayStr, fmtDate, relativeDay, fmtAmount, fmtPrice, perText, diffAmountText, fmtPercent, unitPriceText, fmtYen, fmtQty,
 } from '../format.js';
@@ -44,7 +45,9 @@ function stockCardHtml(product) {
 }
 
 // 価格推移の期間（画面を作り直しても残す）
-const ui = { period: 'all' };
+// size … 見ているサイズ（JAN。'' はバーコードで分けられないもの、null はすべて）。
+//        開き直したら（query が変わったら）すべてに戻す。?size=JAN で開くとそのサイズ
+const ui = { period: 'all', size: null, sizeQuery: null };
 const PERIODS = [
   ['3m', '3ヶ月', 92],
   ['6m', '半年', 183],
@@ -57,7 +60,30 @@ function metric(u, product, mode) {
   return mode === 'qtyPerYen' ? qtyPerYen(u, product.compareAmount) : u;
 }
 
-function rankingHtml(sum, product, mode, today) {
+// サイズの選択肢（記録のあるサイズ。2つ以上あるときだけチップを出す）
+function sizeOptions(product, priced) {
+  const map = new Map();
+  for (const x of priced) {
+    const key = recordSizeKey(x.record, product);
+    const o = map.get(key);
+    if (o) o.count += 1;
+    else map.set(key, { key, count: 1, latest: x.record });
+  }
+  const order = barcodeEntries(product).map((e) => e.code);
+  const rank = (k) => (k === '' ? 1e9 : order.includes(k) ? order.indexOf(k) : 1e6);
+  return [...map.values()]
+    .sort((a, b) => rank(a.key) - rank(b.key))
+    .map((o) => ({ ...o, text: sizeName(product, o.key, o.latest) }));
+}
+
+// サイズの名前（「詰め替え 360ml」。登録がなければ記録の内容量）
+function sizeName(product, key, latest) {
+  if (key === '') return 'その他';
+  const t = sizeText(barcodeEntry(product, key));
+  return t || (latest ? fmtAmount(latest) : `…${key.slice(-4)}`);
+}
+
+function rankingHtml(sum, product, mode, today, sizeLabel = null) {
   if (!sum.stores.length) {
     return emptyState({
       emoji: '📝',
@@ -76,6 +102,7 @@ function rankingHtml(sum, product, mode, today) {
         <span class="rank-no ${i === 0 ? 'is-first' : ''}">${i + 1}</span>
         <span class="row-main">
           <span class="row-title">${storeName(s.storeId)}</span>
+          ${sizeLabel ? html`<span class="row-size"><span class="size-tag">${sizeLabel(s.sizeKey, s.ref.record)}</span></span>` : ''}
           <span class="row-sub">${fmtDate(s.ref.record.date, today)}（${relativeDay(s.ref.record.date, today)}）
             ${i === 0 ? html`<span class="badge is-best">最安</span>` : ''}
             ${s.saleOnly ? html`<span class="badge is-sale">特売</span>` : ''}
@@ -96,8 +123,9 @@ function rankingHtml(sum, product, mode, today) {
     : ''}`;
 }
 
-function recordsHtml(sum, product, mode, today) {
+function recordsHtml(sum, product, mode, today, showLabel = false) {
   if (!sum.priced.length) return '';
+  const labelOf = (r) => (showLabel ? barcodeEntry(product, recordSizeKey(r, product))?.label || '' : '');
   return html`<section class="section">
     <h2 class="section-title">記録（${sum.priced.length}件）</h2>
     <ul class="card list">
@@ -105,7 +133,7 @@ function recordsHtml(sum, product, mode, today) {
         <span class="record-date">${fmtDate(r.date, today)}</span>
         <span class="row-main">
           <span class="row-title">${storeName(r.storeId)}</span>
-          <span class="row-sub">${fmtAmount(r)} ・ ${fmtPrice(r.price)}${r.taxIncluded ? '' : '（税抜）'}
+          <span class="row-sub">${labelOf(r) ? `${labelOf(r)} ` : ''}${fmtAmount(r)} ・ ${fmtPrice(r.price)}${r.taxIncluded ? '' : '（税抜）'}
             ${r.isSale ? html`<span class="badge is-sale">特売</span>` : ''}
             ${r.bought ? html`<span class="badge is-bought">🛒 買った${Number(r.boughtCount) > 1 ? `×${r.boughtCount}` : ''}</span>` : ''}</span>
           ${r.note ? html`<span class="row-meta">${r.note}</span>` : ''}
@@ -118,75 +146,108 @@ function recordsHtml(sum, product, mode, today) {
 
 export default {
   live: true,
-  render(el, { params }) {
+  render(el, { params, query }) {
     const product = state.product(params.id);
     if (!product) return notFound(el, '商品が見つかりません');
     const settings = state.settings();
     const mode = settings.priceDisplay;
     const today = todayStr();
-    const sum = summarize(product, state.recordsOfProduct(product.id), { today, staleDays: settings.staleDays });
+    const records = state.recordsOfProduct(product.id);
+    const opts = { today, staleDays: settings.staleDays };
+    const all = summarize(product, records, opts);
     const typeLabel = UNIT_TYPES[product.unitType]?.label || '';
 
-    mount(el, html`
-      ${appBar({
-        title: product.name,
-        left: backButton('/'),
-        right: html`<a class="appbar-btn" href="#/products/${product.id}/edit">編集</a>`,
-      })}
-      <div class="page">
-        <div class="product-head">
-          ${product.imageId ? html`<button type="button" class="hero-btn" data-act="view-photo" aria-label="写真を大きく見る">${thumb(product, { size: 'is-hero' })}</button>` : ''}
-          <div class="product-meta">
-            <h2 class="product-name">${product.name}</h2>
-            <p class="product-tags">
-              ${product.category ? html`<span class="tag">${product.category}</span>` : ''}
-              <span class="tag">${perText(product)}で比較</span>
-              <span class="tag">${typeLabel}</span>
-              <span class="tag">税${product.taxRate}%</span>
-            </p>
-            ${product.memo ? html`<p class="product-memo">${product.memo}</p>` : ''}
-            ${product.barcodes?.length ? html`<p class="jan-line">${product.barcodes.map((c) => html`<span class="jan-code">${icons.barcode}${c}</span>`)}</p>` : ''}
+    // ---- サイズ（JAN 違い）----
+    if (ui.sizeQuery !== query) {
+      ui.sizeQuery = query;
+      ui.size = query.size != null ? query.size : null;
+    }
+    // 描き直し（サイズを切り替えたときは、この画面の中だけ描き直す）
+    let sizes, multiSize, picked, sum;
+    let chart = null;
+    function draw() {
+      sizes = sizeOptions(product, all.priced);
+      multiSize = sizes.length >= 2;
+      if (!multiSize || !sizes.some((o) => o.key === ui.size)) ui.size = null;
+      picked = ui.size == null ? null : sizes.find((o) => o.key === ui.size);
+      sum = picked ? summarize(product, records.filter((r) => recordSizeKey(r, product) === picked.key), opts) : all;
+      const sizeLabel = multiSize && !picked ? (key, r) => sizeName(product, key, r) : null;
+      const rankingNote = picked
+        ? `${picked.text}の、各お店の最新の通常価格（特売を除く）で比べています`
+        : multiSize
+          ? '各お店の最新の通常価格（特売を除く）で比べています。サイズ違いは、そのお店でいちばん割安なサイズで比べます'
+          : '各お店の最新の通常価格（特売を除く）で比べています';
+
+      mount(el, html`
+        ${appBar({
+          title: product.name,
+          left: backButton('/'),
+          right: html`<a class="appbar-btn" href="#/products/${product.id}/edit">編集</a>`,
+        })}
+        <div class="page">
+          <div class="product-head">
+            ${product.imageId ? html`<button type="button" class="hero-btn" data-act="view-photo" aria-label="写真を大きく見る">${thumb(product, { size: 'is-hero' })}</button>` : ''}
+            <div class="product-meta">
+              <h2 class="product-name">${product.name}</h2>
+              <p class="product-tags">
+                ${product.category ? html`<span class="tag">${product.category}</span>` : ''}
+                <span class="tag">${perText(product)}で比較</span>
+                <span class="tag">${typeLabel}</span>
+                <span class="tag">税${product.taxRate}%</span>
+              </p>
+              ${product.memo ? html`<p class="product-memo">${product.memo}</p>` : ''}
+              ${barcodeEntries(product).length
+                ? html`<p class="jan-line">${barcodeEntries(product).map((e) => html`<span class="jan-code">${icons.barcode}${e.code}${sizeText(e) ? html`<span class="jan-size">${sizeText(e)}</span>` : ''}</span>`)}</p>`
+                : ''}
+            </div>
           </div>
-        </div>
 
-        ${stockCardHtml(product)}
+          ${stockCardHtml(product)}
 
-        <section class="section">
-          <div class="section-head">
-            <h2 class="section-title">お店ランキング</h2>
-            ${segmented('mode', [['yenPerQty', `${compareUnitText(product.unitType, product.compareAmount, product.countLabel)}あたり`], ['qtyPerYen', '100円で']], mode, { label: '単価の表示', small: true })}
+          <section class="section">
+            <div class="section-head">
+              <h2 class="section-title">お店ランキング</h2>
+              ${segmented('mode', [['yenPerQty', `${compareUnitText(product.unitType, product.compareAmount, product.countLabel)}あたり`], ['qtyPerYen', '100円で']], mode, { label: '単価の表示', small: true })}
+            </div>
+            ${multiSize
+              ? html`<div class="chips is-tight size-chips" role="group" aria-label="サイズ">
+                  <button type="button" class="chip" data-size="*" aria-pressed="${String(!picked)}">すべてのサイズ</button>
+                  ${sizes.map((o) => html`<button type="button" class="chip" data-size="${o.key}" aria-pressed="${String(picked?.key === o.key)}">${o.text}</button>`)}
+                </div>`
+              : ''}
+            <p class="section-note">${rankingNote}</p>
+            ${rankingHtml(sum, product, mode, today, sizeLabel)}
+          </section>
+
+          <div class="actions">
+            <a class="btn is-primary is-block" href="#/record?product=${product.id}">${icons.plus}<span>この商品の価格を記録</span></a>
+            ${state.listItemOfProduct(product.id)
+              ? html`<button type="button" class="btn is-block" data-act="list-remove">✓ 買い物リストに入っています（外す）</button>`
+              : html`<button type="button" class="btn is-block" data-act="list-add">🛒 買い物リストに入れる</button>`}
           </div>
-          <p class="section-note">各お店の最新の通常価格（特売を除く）で比べています</p>
-          ${rankingHtml(sum, product, mode, today)}
-        </section>
 
-        <div class="actions">
-          <a class="btn is-primary is-block" href="#/record?product=${product.id}">${icons.plus}<span>この商品の価格を記録</span></a>
-          ${state.listItemOfProduct(product.id)
-            ? html`<button type="button" class="btn is-block" data-act="list-remove">✓ 買い物リストに入っています（外す）</button>`
-            : html`<button type="button" class="btn is-block" data-act="list-add">🛒 買い物リストに入れる</button>`}
-        </div>
+          ${sum.priced.length >= 2
+            ? html`<section class="section">
+                <div class="section-head">
+                  <h2 class="section-title">価格の推移（${mode === 'qtyPerYen' ? '100円で買える量' : `${perText(product)}の値段`}）</h2>
+                </div>
+                <div class="chips is-tight" role="group" aria-label="期間">
+                  ${PERIODS.map(([v, label]) => html`<button type="button" class="chip" data-period="${v}" aria-pressed="${String(ui.period === v)}">${label}</button>`)}
+                </div>
+                <div class="card chart-card"><div data-ref="trend"></div></div>
+                <p class="section-note">○ は特売。グラフをなぞると、その日の値段が上に出ます。</p>
+              </section>`
+            : ''}
 
-        ${sum.priced.length >= 2
-          ? html`<section class="section">
-              <div class="section-head">
-                <h2 class="section-title">価格の推移（${mode === 'qtyPerYen' ? '100円で買える量' : `${perText(product)}の値段`}）</h2>
-              </div>
-              <div class="chips is-tight" role="group" aria-label="期間">
-                ${PERIODS.map(([v, label]) => html`<button type="button" class="chip" data-period="${v}" aria-pressed="${String(ui.period === v)}">${label}</button>`)}
-              </div>
-              <div class="card chart-card"><div data-ref="trend"></div></div>
-              <p class="section-note">○ は特売。グラフをなぞると、その日の値段が上に出ます。</p>
-            </section>`
-          : ''}
+          ${recordsHtml(sum, product, mode, today, multiSize)}
+        </div>`);
 
-        ${recordsHtml(sum, product, mode, today)}
-      </div>`);
-
-    images.hydrate(el);
+      images.hydrate(el);
+      drawTrend();
+    }
+    draw();
 
     // ---- 価格の推移 ----
-    let chart = null;
     function drawTrend() {
       const box = el.querySelector('[data-ref="trend"]');
       if (!box) return;
@@ -206,7 +267,7 @@ export default {
           x,
           y: metric(u, product, mode),
           sale: !!r.isSale,
-          detail: `${fmtAmount(r)} ${fmtPrice(r.price)}${r.taxIncluded ? '' : '（税抜）'}`,
+          detail: `${multiSize && !picked ? `${sizeName(product, recordSizeKey(r, product), r)} ` : fmtAmount(r) + ' '}${fmtPrice(r.price)}${r.taxIncluded ? '' : '（税抜）'}`,
         });
       }
       const series = [...byStore.values()].sort((a, b) => (a.slot || 99) - (b.slot || 99));
@@ -226,7 +287,6 @@ export default {
         hint: series.length === 1 ? `${series[0].name}の記録です。グラフをタップすると、その日の値段が出ます` : undefined,
       });
     }
-    drawTrend();
 
     el.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-seg="mode"] button');
@@ -259,6 +319,14 @@ export default {
         } catch (err) {
           toast(saveErrorMessage(err));
         }
+        return;
+      }
+      const sizeChip = e.target.closest('[data-size]');
+      if (sizeChip) {
+        const key = sizeChip.dataset.size === '*' ? null : sizeChip.dataset.size;
+        if (key === ui.size) return;
+        ui.size = key;
+        draw();
         return;
       }
       const chip = e.target.closest('[data-period]');

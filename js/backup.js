@@ -1,6 +1,8 @@
 // バックアップの書き出し・読み込み
 // 前半は DOM に触らない純粋関数（tests/backup.test.js でテスト）
 
+import { normalizeProduct } from './sizes.js';
+
 export const BACKUP_APP = 'price-hikaku';
 export const BACKUP_FORMAT = 1;
 
@@ -28,12 +30,8 @@ function validRecord(r) {
 }
 
 // 後から増えた項目（バーコード・記録の写真）は、形がおかしければ外す
+// バーコードは v0.7.0 の文字列の形も { code, amount, unit, packCount, label } に直す
 const JAN_RE = /^(\d{8}|\d{13})$/;
-function cleanProduct(p) {
-  if (p.barcodes === undefined) return p;
-  const barcodes = Array.isArray(p.barcodes) ? [...new Set(p.barcodes.filter((c) => typeof c === 'string' && JAN_RE.test(c)))] : [];
-  return { ...p, barcodes };
-}
 
 function cleanRecord(r) {
   const out = { ...r };
@@ -56,7 +54,7 @@ export function validateBackup(obj) {
   if (!d || !Array.isArray(d.products) || !Array.isArray(d.stores) || !Array.isArray(d.records)) errors.push('データが壊れています');
   if (errors.length) return { ok: false, errors };
 
-  const products = d.products.filter(validProduct).map(cleanProduct);
+  const products = d.products.filter(validProduct).map(normalizeProduct);
   const stores = d.stores.filter(validStore);
   const productIds = new Set(products.map((p) => p.id));
   const storeIds = new Set(stores.map((s) => s.id));

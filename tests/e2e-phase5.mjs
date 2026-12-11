@@ -3,6 +3,8 @@
 //   写真から読む・番号を入力・カメラが使えないとき
 // ・値札・レシートの写真を記録に付ける（さっきの写真を使う・大きく見る）
 // ・記録を CSV で書き出す、バックアップに記録の写真も入る
+// ・サイズ違い（JAN 違い）: JAN ごとの内容量・サイズ別の比較、お店の中だけのバーコードは使えない
+// ・長押しのメニューを出さない
 // 使い方:
 //   python3 -m http.server 8000 &
 //   node tests/e2e-phase5.mjs
@@ -12,7 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { eanModules } from '../js/barcode.js';
+import { eanModules, eanCheckDigit } from '../js/barcode.js';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -25,6 +27,10 @@ mkdirSync(WORK, { recursive: true });
 
 const CODE = '4901234567894'; // カメラに写っているバーコード
 const PHOTO_CODE = '4549131970258'; // 写真に写っているバーコード
+const IN_STORE = `200000101010${eanCheckDigit('200000101010')}`; // お店の中だけのバーコード（量り売りなど）
+const SOAP_BODY = '4512345678906'; // 洗剤の本体
+const SOAP_REFILL = `490000000001${eanCheckDigit('490000000001')}`; // 洗剤の詰め替え
+const entry = (code, amount = null, unit = null, packCount = null, label = '') => ({ code, amount, unit, packCount, label });
 
 // ---- バーコードの画像（明るさ）を作る ----
 function barcodeLuma(code, { width, height, module, cy, barHeight, angle = 0 }) {
@@ -159,7 +165,7 @@ await page.click('[data-act="save"]');
 await page.waitForFunction(() => !location.hash.startsWith('#/record'));
 let products = await stored('products');
 const oishii = products.find((p) => p.name === 'おいしい牛乳');
-assert.deepEqual(oishii.barcodes, [CODE]);
+assert.deepEqual(oishii.barcodes, [entry(CODE, 900, 'ml', 1)], 'バーコードに内容量も覚える');
 let records = await stored('records');
 assert.equal(records.length, 1);
 assert.equal(records[0].jan, CODE);
@@ -169,9 +175,9 @@ step('ホーム: もう一度読む → その商品を開く。番号で検索�
 await page.goto(`${BASE}#/`);
 await page.waitForSelector('.search-btn[data-act="scan"]');
 await page.click('.search-btn[data-act="scan"]');
-await page.waitForFunction((id) => location.hash === `#/products/${id}`, oishii.id, { timeout: 10000 });
+await page.waitForFunction((id) => location.hash.startsWith(`#/products/${id}?size=`), oishii.id, { timeout: 10000 });
 await page.waitForSelector('.product-meta .jan-code');
-assert.match(await page.textContent('.product-meta .jan-line'), new RegExp(CODE));
+assert.match(await page.textContent('.product-meta .jan-line'), new RegExp(`${CODE}900ml`));
 await shot('04-product-by-scan');
 await page.goto(`${BASE}#/`);
 await page.fill('[data-ref="q"]', '4901234');
@@ -245,6 +251,7 @@ step('スキャナー: 写真から読む・番号を入力・閉じる');
 await page.goto(`${BASE}#/products/new`);
 await page.waitForSelector('[data-act="scan-jan"]');
 await page.fill('[data-ref="name"]', 'テスト商品');
+await page.click('[data-seg="unitType"] [data-value="volume"]');
 // カメラのほうが先に読まないように、ここからはカメラが許可されていないことにする
 await page.evaluate(() => {
   navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
@@ -256,6 +263,10 @@ assert.match(await page.textContent('dialog.scanner .scanner-msg'), /カメラ�
 await shot('08-scanner-no-camera');
 await page.setInputFiles('dialog.scanner [data-ref="file"]', photo);
 await page.waitForFunction((c) => document.querySelector('.jan-list')?.textContent.includes(c), PHOTO_CODE, { timeout: 15000 });
+// 記録のないバーコードは内容量が空 → 名前と内容量を入れる
+assert.equal(await page.inputValue(`[data-jan="${PHOTO_CODE}"][data-jan-field="amount"]`), '');
+await page.fill(`[data-jan="${PHOTO_CODE}"][data-jan-field="label"]`, '詰め替え');
+await page.fill(`[data-jan="${PHOTO_CODE}"][data-jan-field="amount"]`, 'abc');
 // 番号を入力（まちがい → 正しい番号）
 await page.click('[data-act="scan-jan"]');
 await page.waitForSelector('dialog.scanner.no-camera');
@@ -263,6 +274,12 @@ await page.click('dialog.scanner [data-act="type"]');
 await page.fill('dialog.scanner [data-ref="typeInput"]', '4901234567895');
 await page.press('dialog.scanner [data-ref="typeInput"]', 'Enter');
 assert.match(await page.textContent('dialog.scanner .scanner-msg'), /番号が正しくありません/);
+// お店の中だけのバーコード → 使えない（読み取り画面はそのまま）
+await page.fill('dialog.scanner [data-ref="typeInput"]', IN_STORE);
+await page.press('dialog.scanner [data-ref="typeInput"]', 'Enter');
+assert.match(await page.textContent('dialog.scanner .scanner-msg'), /お店の中だけのバーコードです/);
+assert.equal(await scannerOpen(), true);
+await shot('09a-scanner-in-store');
 await page.fill('dialog.scanner [data-ref="typeInput"]', '４９ ０１２３４ ５６７８９４');
 await shot('09-scanner-type');
 await page.press('dialog.scanner [data-ref="typeInput"]', 'Enter');
@@ -276,11 +293,28 @@ await page.click('[data-act="scan-jan"]');
 await page.waitForSelector('dialog.scanner[open]');
 await page.click('dialog.scanner [data-act="close"]');
 await page.waitForFunction(() => !document.querySelector('dialog.scanner'));
+// ほかの商品から移したバーコードは、その内容量が入る
+assert.equal(await page.inputValue(`[data-jan="${CODE}"][data-jan-field="amount"]`), '900');
+// 量の種類を変えても、入れた名前・内容量は残る（単位は量の種類に合わせる）
+await page.click('[data-seg="unitType"] [data-value="weight"]');
+assert.equal(await page.inputValue(`[data-jan="${PHOTO_CODE}"][data-jan-field="unit"]`), 'g');
+await page.click('[data-seg="unitType"] [data-value="volume"]');
+assert.equal(await page.inputValue(`[data-jan="${PHOTO_CODE}"][data-jan-field="label"]`), '詰め替え');
+assert.equal(await page.inputValue(`[data-jan="${CODE}"][data-jan-field="amount"]`), '900');
+assert.equal(await page.inputValue(`[data-jan="${PHOTO_CODE}"][data-jan-field="unit"]`), 'ml');
+await page.$eval('.jan-list', (e) => e.scrollIntoView({ block: 'center' }));
 await shot('10-product-form-barcodes');
+// 内容量がおかしい → 保存しない
+await page.click('[data-act="save"]');
+await page.waitForFunction(() => document.activeElement?.dataset.janField === 'amount');
+assert.match(page.url(), /#\/products\/new$/);
+await page.fill(`[data-jan="${PHOTO_CODE}"][data-jan-field="amount"]`, '360');
+await page.fill(`[data-jan="${PHOTO_CODE}"][data-jan-field="pack"]`, '2');
 await page.click('[data-act="save"]');
 await page.waitForFunction(() => /#\/products\/[^/]+$/.test(location.hash));
 products = await stored('products');
-assert.deepEqual(products.find((p) => p.name === 'テスト商品').barcodes, [PHOTO_CODE, CODE]);
+assert.deepEqual(products.find((p) => p.name === 'テスト商品').barcodes, [entry(PHOTO_CODE, 360, 'ml', 2, '詰め替え'), entry(CODE, 900, 'ml', 1)], '移したバーコードは内容量も引き継ぐ');
+assert.match(await page.textContent('.product-meta .jan-line'), /詰め替え 360ml×2/);
 assert.deepEqual(products.find((p) => p.id === oishii.id).barcodes, [], '移したバーコードは前の商品から外れる');
 
 step('スキャナー: ズーム・ライト（カメラが対応しているとき）');
@@ -343,8 +377,94 @@ const bkPath = join(WORK, 'backup.json');
 await bk.saveAs(bkPath);
 const backup = JSON.parse(readFileSync(bkPath, 'utf8'));
 assert.ok(backup.images.some((im) => im.id === withPhoto.photoId), 'バックアップに記録の写真');
-assert.ok(backup.data.products.some((p) => (p.barcodes || []).includes(CODE)));
+assert.ok(backup.data.products.some((p) => (p.barcodes || []).some((e) => e.code === CODE)));
 await shot('11-settings');
+
+step('サイズ違い: サイズごとに比べる・サイズで絞る・読み取ると内容量が入る');
+const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+await page.evaluate(({ soap, recs, store2 }) => {
+  const ps = JSON.parse(localStorage.getItem('ph.v1.products'));
+  localStorage.setItem('ph.v1.products', JSON.stringify([...ps, soap]));
+  const ss = JSON.parse(localStorage.getItem('ph.v1.stores'));
+  localStorage.setItem('ph.v1.stores', JSON.stringify([...ss, store2]));
+  const rs = JSON.parse(localStorage.getItem('ph.v1.records'));
+  localStorage.setItem('ph.v1.records', JSON.stringify([...rs, ...recs]));
+}, {
+  soap: {
+    id: 'soap', name: '洗たく洗剤', category: '日用品', unitType: 'volume', compareAmount: 100, taxRate: 10, imageId: null, memo: '', createdAt: now, updatedAt: now,
+    barcodes: [entry(SOAP_BODY, 400, 'ml', 1, '本体'), entry(SOAP_REFILL, 360, 'ml', 1, '詰め替え')],
+  },
+  store2: { ...store, id: 's2', name: 'ドラッグストア テスト店', chain: '' },
+  recs: [
+    { id: 'w1', productId: 'soap', storeId: 's1', date: day(1), price: 400, taxIncluded: true, taxRate: 10, amount: 400, unit: 'ml', packCount: 1, isSale: false, jan: SOAP_BODY, createdAt: now, updatedAt: now }, // 100
+    { id: 'w2', productId: 'soap', storeId: 's1', date: day(3), price: 288, taxIncluded: true, taxRate: 10, amount: 360, unit: 'ml', packCount: 1, isSale: false, jan: SOAP_REFILL, createdAt: now, updatedAt: now }, // 80
+    { id: 'w3', productId: 'soap', storeId: 's2', date: day(2), price: 360, taxIncluded: true, taxRate: 10, amount: 400, unit: 'ml', packCount: 1, isSale: false, jan: null, createdAt: now, updatedAt: now }, // 本体 90
+  ],
+});
+await page.goto(`${BASE}#/products/soap`);
+await page.reload(); // 書きかえたデータを読み込み直す
+await page.waitForSelector('.size-chips');
+await page.waitForFunction(() => !document.querySelector('.view.is-entering, .view[class*="slide-from"]'));
+assert.deepEqual(await page.$$eval('.size-chips .chip', (bs) => bs.map((b) => b.textContent)), ['すべてのサイズ', '本体 400ml', '詰め替え 360ml']);
+// すべて: イオンは詰め替え（80円）、ドラッグストアは本体（90円）で比べる
+assert.deepEqual(await page.$$eval('.rank-row .row-title', (xs) => xs.map((x) => x.textContent)), ['イオン テスト店', 'ドラッグストア テスト店']);
+assert.deepEqual(await page.$$eval('.rank-row .size-tag', (xs) => xs.map((x) => x.textContent)), ['詰め替え 360ml', '本体 400ml']);
+await shot('14-sizes-all');
+// 本体だけ: ドラッグストア（90円）がイオン（100円）より安い
+await page.click('.size-chips [data-size="4512345678906"]');
+assert.deepEqual(await page.$$eval('.rank-row .row-title', (xs) => xs.map((x) => x.textContent)), ['ドラッグストア テスト店', 'イオン テスト店']);
+assert.equal(await page.$('.rank-row .size-tag'), null);
+assert.match(await page.textContent('.section-note'), /本体 400ml の|本体 400mlの/);
+assert.equal(await page.$$eval('[data-key^="record:"]', (xs) => xs.length), 2);
+await shot('15-sizes-body');
+// データが変わって描き直しても、選んだサイズのまま
+await page.click('[data-act="list-add"]');
+await page.waitForSelector('[data-act="list-remove"]');
+assert.equal(await page.getAttribute('.size-chips [data-size="4512345678906"]', 'aria-pressed'), 'true');
+// ?size= で開くと、そのサイズ
+await page.goto(`${BASE}#/products/soap?size=${SOAP_REFILL}`);
+await page.waitForSelector('.size-chips');
+assert.equal(await page.getAttribute(`.size-chips [data-size="${SOAP_REFILL}"]`, 'aria-pressed'), 'true');
+assert.deepEqual(await page.$$eval('.rank-row .row-title', (xs) => xs.map((x) => x.textContent)), ['イオン テスト店']);
+// 買い物リスト: どのサイズが安いか
+await page.goto(`${BASE}#/list`);
+await page.waitForSelector('[data-ref="list"] .row-sub, .list .row-sub');
+assert.match(await page.textContent('body'), /詰め替え 360ml/);
+// 記録: 登録した内容量が入る（そのバーコードの記録がまだなくても）
+await page.evaluate((code) => {
+  const rs = JSON.parse(localStorage.getItem('ph.v1.records'));
+  localStorage.setItem('ph.v1.records', JSON.stringify(rs.filter((r) => r.jan !== code)));
+}, SOAP_REFILL);
+await page.goto(`${BASE}#/record?jan=${SOAP_REFILL}&store=s2`);
+await page.reload();
+await page.waitForSelector('[data-ref="janLine"]');
+assert.equal(await page.textContent('[data-ref="product"] .picked .row-title'), '洗たく洗剤');
+assert.equal(await page.inputValue('[data-ref="amount"]'), '360');
+assert.equal(await page.inputValue('[data-ref="unit"]'), 'ml');
+assert.match(await page.textContent('[data-ref="janLine"]'), /詰め替え 360ml/);
+await shot('16-record-size-prefill');
+// お店の中だけのバーコードは、記録の画面でも使わない
+await page.goto(`${BASE}#/record?jan=${IN_STORE}`);
+await page.waitForSelector('[data-ref="productQuery"]');
+assert.equal(await page.$('[data-ref="janLine"]'), null);
+
+step('長押し: ボタンやリンクは文字を選べない・メニューを出さない。入力欄はそのまま');
+await page.goto(`${BASE}#/`);
+await page.waitForSelector('.search-btn[data-act="scan"]');
+const press = await page.evaluate(() => {
+  const fire = (el) => {
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    el.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+  const btn = document.querySelector('.search-btn');
+  const link = document.querySelector('a[href^="#/products/"]');
+  const input = document.querySelector('[data-ref="q"]');
+  const sel = (el) => getComputedStyle(el).webkitUserSelect || getComputedStyle(el).userSelect;
+  return { coarse: matchMedia('(pointer: coarse)').matches, btn: fire(btn), link: fire(link), input: fire(input), btnSel: sel(btn), linkSel: sel(link), inputSel: sel(input) };
+});
+assert.equal(press.coarse, true);
+assert.deepEqual(press, { coarse: true, btn: true, link: true, input: false, btnSel: 'none', linkSel: 'none', inputSel: 'text' });
 
 step('ダークモードのスキャナー（見た目）');
 await page.emulateMedia({ colorScheme: 'dark' });

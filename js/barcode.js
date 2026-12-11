@@ -34,6 +34,16 @@ export function looksLikeJan(input) {
   return /^\d{8,13}$/.test(String(input ?? '').normalize('NFKC').replace(/[\s-]/g, ''));
 }
 
+// お店の中だけで使うバーコード（量り売りの肉・魚・野菜、お店で付けた値札など）
+// 毎回ちがう番号（重さや値段が入っている）なので、商品の登録には使えない
+// EAN-13: 02, 04, 20〜29 で始まる / EAN-8: 0, 2 で始まる
+export function isInStoreCode(code) {
+  const s = String(code ?? '');
+  if (/^\d{13}$/.test(s)) return /^(02|04|2\d)/.test(s);
+  if (/^\d{8}$/.test(s)) return /^[02]/.test(s);
+  return false;
+}
+
 // ---- 幅のパターン ----
 // 1桁 = 4本の幅（合計7モジュール）。左半分は 白黒白黒、右半分は 黒白黒白
 const L_CODES = [[3, 2, 1, 1], [2, 2, 2, 1], [2, 1, 2, 2], [1, 4, 1, 1], [1, 1, 3, 2], [1, 2, 3, 1], [1, 1, 1, 4], [1, 3, 1, 2], [1, 2, 1, 3], [3, 1, 1, 2]];

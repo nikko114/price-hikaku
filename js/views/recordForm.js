@@ -19,7 +19,8 @@ import { categoryInfo, DEFAULT_TAX_RATE } from '../defaults.js';
 import { thumb, segmented, pressSeg, notFound, storeName, requestPersistOnce, categoryNames, openPhoto } from './common.js';
 import * as geo from '../geo.js';
 import { scanBarcode } from '../scanner.js';
-import { normalizeJan } from '../barcode.js';
+import { normalizeJan, isInStoreCode } from '../barcode.js';
+import { barcodeEntry, hasSize, sizeText } from '../sizes.js';
 import { createLocator, locationLineHtml, osmListHtml, canAutoLocate, locationEnabled } from './location.js';
 
 const RECENT_STORE_MS = 2 * 60 * 60 * 1000; // 2時間以内に記録したお店を最初から選んでおく
@@ -102,7 +103,7 @@ export default {
       if (query.product && state.product(query.product)) f.productId = query.product;
       // ホームでバーコードを読んだとき
       const jan = normalizeJan(query.jan);
-      if (jan) {
+      if (jan && !isInStoreCode(jan)) {
         f.jan = jan;
         const byJan = state.productByBarcode(jan);
         if (byJan && !f.productId) f.productId = byJan.id;
@@ -159,14 +160,18 @@ export default {
       return Number.isInteger(n) && n >= 1 ? n : 1;
     }
 
-    // 同じバーコードの前回の記録から、内容量・単位・入数を入れる（バーコードが同じなら量も同じ）
+    // バーコードが同じなら量も同じ: 商品に登録したそのバーコードのサイズ、なければ前回の記録から
+    // 内容量・単位・入数を入れる
     function fillFromJan(code) {
-      const last = state.latestRecordWithJan(code);
       const p = currentProduct();
-      if (!last || (p && unitTypeOf(last.unit) !== p.unitType)) return false;
-      f.amount = String(last.amount);
-      f.unit = last.unit;
-      f.pack = String(last.packCount || 1);
+      const owner = state.productByBarcode(code);
+      const entry = barcodeEntry(owner, code);
+      const last = state.latestRecordWithJan(code);
+      const src = hasSize(entry) ? entry : last;
+      if (!src || (p && unitTypeOf(src.unit) !== p.unitType)) return false;
+      f.amount = String(src.amount);
+      f.unit = src.unit;
+      f.pack = String(src.packCount || 1);
       return true;
     }
 
@@ -195,8 +200,9 @@ export default {
       if (p) text = owner?.id === p.id ? '' : owner ? `「${owner.name}」から、この商品にバーコードを移します` : 'この商品にバーコードを登録します';
       else if (f.newProductName) text = owner ? `「${owner.name}」から、新しい商品にバーコードを移します` : '新しい商品にバーコードを登録します';
       else text = owner ? `「${owner.name}」のバーコードです` : 'まだ登録されていないバーコードです。商品を選ぶか、名前を入れて新しく登録してください';
+      const size = owner && (!p || owner.id === p.id) ? sizeText(barcodeEntry(owner, f.jan)) : '';
       return html`<div class="field jan-line" data-ref="janLine">
-        <span class="jan-code">${icons.barcode}${f.jan}</span>
+        <span class="jan-code">${icons.barcode}${f.jan}${size ? html`<span class="jan-size">${size}</span>` : ''}</span>
         ${text ? html`<span>${text}</span>` : ''}
         <button type="button" class="link-btn" data-act="clear-jan">外す</button>
       </div>`;

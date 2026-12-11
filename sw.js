@@ -2,7 +2,7 @@
 // ファイルを足したら ASSETS にも足す（tests/sw.test.js で確認）
 // 中身を変えたら VERSION を上げる（js/version.js と同じ値にする）
 
-const VERSION = '0.7.0';
+const VERSION = '0.7.1';
 const CACHE = `price-hikaku-${VERSION}`;
 
 const ASSETS = [
@@ -13,6 +13,7 @@ const ASSETS = [
   './js/app.js',
   './js/backup.js',
   './js/barcode.js',
+  './js/sizes.js',
   './js/chart.js',
   './js/compare.js',
   './js/csv.js',

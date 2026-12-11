@@ -159,20 +159,28 @@ test('買い物リスト: 買う数（1〜99）。買ったものをもう一度
   assert.equal(state.addToList({ name: 'ティッシュ' }).qty, 1);
 });
 
-test('バーコード: 記録を保存すると商品に付く。ほかの商品に付いていたら移す', () => {
+const codes = (p) => (p.barcodes || []).map((e) => e.code);
+const entry = (code, amount = null, unit = null, packCount = null, label = '') => ({ code, amount, unit, packCount: amount ? packCount ?? 1 : null, label });
+
+test('バーコード: 記録を保存すると商品に付く（内容量も覚える）。ほかの商品に付いていたら移す', () => {
   state.saveRecord({ record: { productId: 'p3', storeId: 'g', date: '2026-12-05', price: 210, amount: 1, unit: 'L', packCount: 1, jan: '4901234567894' } });
-  assert.deepEqual(state.product('p3').barcodes, ['4901234567894']);
+  assert.deepEqual(state.product('p3').barcodes, [entry('4901234567894', 1, 'L')]);
   assert.equal(state.productByBarcode('4901234567894').id, 'p3');
-  // 同じバーコードでもう一度 → 増えない
-  state.saveRecord({ record: { productId: 'p3', storeId: 'a1', date: '2026-12-06', price: 220, amount: 1, unit: 'L', packCount: 1, jan: '4901234567894' } });
-  assert.deepEqual(state.product('p3').barcodes, ['4901234567894']);
+  // 同じバーコードでもう一度 → 増えない。新しい記録の内容量で覚え直す
+  state.saveRecord({ record: { productId: 'p3', storeId: 'a1', date: '2026-12-06', price: 220, amount: 900, unit: 'ml', packCount: 1, jan: '4901234567894' } });
+  assert.deepEqual(state.product('p3').barcodes, [entry('4901234567894', 900, 'ml')]);
   assert.equal(state.latestRecordWithJan('4901234567894').date, '2026-12-06');
   assert.equal(state.latestRecordWithJan('0000000000000'), null);
-  // 別の商品で使う → 移る
+  // 古い記録を直しただけなら、覚えているサイズは変えない
+  const old = state.records().find((r) => r.date === '2026-12-05');
+  state.saveRecord({ recordId: old.id, record: { ...old, amount: 2 } });
+  assert.deepEqual(state.product('p3').barcodes, [entry('4901234567894', 900, 'ml')]);
+  // 別の商品で使う → 移る（量の種類が違うサイズは消して、記録の内容量にする）
+  state.updateProduct('p3', { barcodes: [{ ...entry('4901234567894', 900, 'ml'), label: '大' }] });
   state.saveRecord({ record: { productId: 'p1', storeId: 'g', date: '2026-12-06', price: 300, amount: 500, unit: 'g', packCount: 1, jan: '4901234567894' } });
   assert.deepEqual(state.product('p3').barcodes, []);
-  assert.deepEqual(state.product('p1').barcodes, ['4901234567894']);
-  assert.deepEqual(saved('products').find((p) => p.id === 'p1').barcodes, ['4901234567894']);
+  assert.deepEqual(state.product('p1').barcodes, [entry('4901234567894', 500, 'g', 1, '大')]);
+  assert.deepEqual(saved('products').find((p) => p.id === 'p1').barcodes, [entry('4901234567894', 500, 'g', 1, '大')]);
 });
 
 test('バーコード: 新しい商品と一緒に保存 / 商品の編集で付け替え', () => {
@@ -180,15 +188,30 @@ test('バーコード: 新しい商品と一緒に保存 / 商品の編集で付
     record: { productId: null, storeId: 'g', date: '2026-12-05', price: 98, amount: 10, unit: '個', packCount: 1, jan: '49123456' },
     newProduct: { name: '卵', unitType: 'count', compareAmount: 1, countLabel: '個', taxRate: 8 },
   });
-  assert.deepEqual(state.product(r.productId).barcodes, ['49123456']);
+  assert.deepEqual(state.product(r.productId).barcodes, [entry('49123456', 10, '個')]);
   assert.equal(r.jan, '49123456');
-  state.updateProduct('p2', { barcodes: ['49123456', '4901234567894'] });
+  state.updateProduct('p2', { barcodes: [entry('49123456', 300, 'g', 1, '小'), '4901234567894'] });
   assert.deepEqual(state.product(r.productId).barcodes, []);
   assert.equal(state.productByBarcode('49123456').id, 'p2');
+  assert.deepEqual(state.product('p2').barcodes, [entry('49123456', 300, 'g', 1, '小'), entry('4901234567894')], '文字列でも受け付ける');
   const p = state.createProduct({ name: 'たまご', unitType: 'count', compareAmount: 1, barcodes: ['4901234567894'] });
-  assert.deepEqual(state.product('p2').barcodes, ['49123456']);
+  assert.deepEqual(codes(state.product('p2')), ['49123456']);
   assert.equal(state.productByBarcode('4901234567894').id, p.id);
   assert.equal(state.productByBarcode(''), null);
+  // 量の種類を変えたら、合わなくなったサイズは消す
+  state.updateProduct('p2', { unitType: 'volume' });
+  assert.deepEqual(state.product('p2').barcodes, [entry('49123456', null, null, null, '小')]);
+});
+
+test('バーコード: v0.7.0 の文字列の形は読み込むときに直す', () => {
+  mem.set('ph.v1.products', JSON.stringify([
+    { id: 'p1', name: '洗剤', unitType: 'volume', compareAmount: 100, taxRate: 10, barcodes: ['4901234567894', 'abc', '4901234567894', '49123456'], createdAt: t, updatedAt: t },
+    { id: 'p2', name: '豚こま', unitType: 'weight', compareAmount: 100, taxRate: 8, createdAt: t, updatedAt: t },
+  ]));
+  state.init();
+  assert.deepEqual(state.product('p1').barcodes, [entry('4901234567894'), entry('49123456')]);
+  assert.equal(state.product('p2').barcodes, undefined);
+  assert.equal(state.productByBarcode('49123456').id, 'p1');
 });
 
 test('写真: 商品の写真と記録の写真（値札・レシート）が使用中', () => {

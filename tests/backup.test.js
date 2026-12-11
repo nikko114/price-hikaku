@@ -59,11 +59,19 @@ test('mergeData / backupFileName', () => {
 
 test('validateBackup: バーコード・記録の写真は形がおかしければ外す', () => {
   const v = validateBackup(backup({
-    products: [{ ...product, barcodes: ['4901234567894', 'abc', 4901234567894, '4901234567894'] }, { ...product, id: 'p2', barcodes: 'x' }, { ...product, id: 'p3' }],
+    products: [
+      { ...product, barcodes: ['4901234567894', 'abc', 4901234567894, '4901234567894', { code: '49123456', amount: 360, unit: 'ml', packCount: 2, label: ' 詰め替え ' }, { code: '4512345678906', amount: -1, unit: 'g' }] },
+      { ...product, id: 'p2', barcodes: 'x' },
+      { ...product, id: 'p3' },
+    ],
     stores: [store],
     records: [{ ...record, jan: '4901234567894', photoId: 'img1' }, { ...record, id: 'r2', jan: '12', photoId: 5 }],
   }));
-  assert.deepEqual(v.data.products[0].barcodes, ['4901234567894']);
+  assert.deepEqual(v.data.products[0].barcodes, [
+    { code: '4901234567894', amount: null, unit: null, packCount: null, label: '' },
+    { code: '49123456', amount: 360, unit: 'ml', packCount: 2, label: '詰め替え' },
+    { code: '4512345678906', amount: null, unit: null, packCount: null, label: '' },
+  ]);
   assert.deepEqual(v.data.products[1].barcodes, []);
   assert.equal('barcodes' in v.data.products[2], false);
   assert.equal(v.data.records[0].jan, '4901234567894');

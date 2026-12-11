@@ -1,6 +1,7 @@
 // アプリのデータ（メモリ上）と保存・変更通知
 import * as db from './db.js';
 import { DEFAULT_SETTINGS, DEFAULT_META } from './defaults.js';
+import { normalizeProduct, normalizeBarcodeEntries, barcodeCodes, barcodeEntries, hasSize } from './sizes.js';
 
 const KEYS = ['products', 'stores', 'records', 'list', 'settings', 'meta'];
 
@@ -19,7 +20,8 @@ const listeners = new Set();
 export function init() {
   const raw = db.loadAll();
   data = {
-    products: Array.isArray(raw.products) ? raw.products : [],
+    // バーコードは v0.7.0 の文字列の形から { code, amount, unit, packCount, label } に直す
+    products: Array.isArray(raw.products) ? raw.products.map(normalizeProduct) : [],
     stores: Array.isArray(raw.stores) ? raw.stores : [],
     records: Array.isArray(raw.records) ? raw.records : [],
     list: Array.isArray(raw.list) ? raw.list : [],
@@ -42,7 +44,7 @@ export const recordsOfStore = (id) => data.records.filter((r) => r.storeId === i
 export const listItems = () => data.list;
 export const listItemOfProduct = (productId) => data.list.find((x) => x.productId === productId && !x.checked) || null;
 // バーコード（JAN）から商品
-export const productByBarcode = (code) => (code ? data.products.find((p) => Array.isArray(p.barcodes) && p.barcodes.includes(code)) || null : null);
+export const productByBarcode = (code) => (code ? data.products.find((p) => barcodeCodes(p).includes(code)) || null : null);
 // そのバーコードで記録したいちばん新しい記録（内容量・入数を入れるため）
 export function latestRecordWithJan(code) {
   let best = null;
@@ -110,10 +112,12 @@ export function batch(fn) {
 }
 
 // ---- 商品 ----
+// fields.barcodes は [{ code, amount, unit, packCount, label }]（文字列の配列でもよい）。
+// ほかの商品に付いていたバーコードは、そちらから外す
 export function createProduct(fields) {
   return batch((d) => {
-    const p = stamp({ id: uid(), ...fields }, true);
-    releaseBarcodes(d, p.id, fields.barcodes);
+    const p = normalizeProduct(stamp({ id: uid(), ...fields }, true));
+    releaseBarcodes(d, p.id, barcodeCodes(p));
     d.products = [...d.products, p];
     return p;
   });
@@ -121,9 +125,9 @@ export function createProduct(fields) {
 
 export function updateProduct(id, fields) {
   return batch((d) => {
-    releaseBarcodes(d, id, fields.barcodes);
     let updated = null;
-    d.products = d.products.map((p) => (p.id === id ? (updated = stamp({ ...p, ...fields }, false)) : p));
+    d.products = d.products.map((p) => (p.id === id ? (updated = normalizeProduct(stamp({ ...p, ...fields }, false))) : p));
+    if (updated && fields.barcodes !== undefined) releaseBarcodes(d, id, barcodeCodes(updated));
     return updated;
   });
 }
@@ -214,12 +218,30 @@ export function mergeStores(fromId, toId) {
 
 // ---- 記録 ----
 // バーコードを商品に付ける（1つのバーコードは1つの商品だけ。ほかの商品に付いていたら外す）
-function attachBarcode(d, productId, code) {
+// size（記録の内容量）があれば、そのバーコードのサイズとして覚える
+//   update = false のときは、まだサイズを覚えていないときだけ入れる（古い記録の直しなど）
+function attachBarcode(d, productId, code, size = null, { update = true } = {}) {
   if (!code || !productId) return;
+  const owner = d.products.find((p) => p.id !== productId && barcodeCodes(p).includes(code));
+  const fromOwner = owner ? barcodeEntries(owner).find((e) => e.code === code) : null;
   releaseBarcodes(d, productId, [code]);
   d.products = d.products.map((p) => {
-    const list = Array.isArray(p.barcodes) ? p.barcodes : [];
-    return p.id === productId && !list.includes(code) ? stamp({ ...p, barcodes: [...list, code] }, false) : p;
+    if (p.id !== productId) return p;
+    const list = barcodeEntries(p);
+    const i = list.findIndex((e) => e.code === code);
+    const sized = size && normalizeBarcodeEntries([{ code, ...size }], p.unitType)[0];
+    const newSize = sized && hasSize(sized) ? { amount: sized.amount, unit: sized.unit, packCount: sized.packCount } : null;
+    if (i < 0) {
+      // 別の商品から移すときは、名前（詰め替えなど）も引き継ぐ
+      const entry = normalizeBarcodeEntries([{ ...(fromOwner || {}), code, ...(newSize || {}) }], p.unitType)[0];
+      return stamp({ ...p, barcodes: [...list, entry] }, false);
+    }
+    const old = list[i];
+    if (!newSize || (hasSize(old) && !update)) return p;
+    if (old.amount === newSize.amount && old.unit === newSize.unit && old.packCount === newSize.packCount) return p;
+    const next = [...list];
+    next[i] = { ...old, ...newSize };
+    return stamp({ ...p, barcodes: next }, false);
   });
 }
 
@@ -227,26 +249,27 @@ function attachBarcode(d, productId, code) {
 function releaseBarcodes(d, keepId, codes) {
   if (!Array.isArray(codes) || !codes.length) return;
   d.products = d.products.map((p) =>
-    p.id !== keepId && Array.isArray(p.barcodes) && p.barcodes.some((c) => codes.includes(c))
-      ? stamp({ ...p, barcodes: p.barcodes.filter((c) => !codes.includes(c)) }, false)
+    p.id !== keepId && barcodeCodes(p).some((c) => codes.includes(c))
+      ? stamp({ ...p, barcodes: barcodeEntries(p).filter((e) => !codes.includes(e.code)) }, false)
       : p,
   );
 }
 
 /**
  * 記録を保存する。必要なら新しい商品・お店も一緒に作る（すべて成功するか、何も変えないか）
- * record.jan があれば、そのバーコードを商品にも付ける
+ * record.jan があれば、そのバーコードを商品にも付けて、記録の内容量をそのバーコードのサイズとして覚える
  * @param {{recordId?:string, record:object, newProduct?:object, newStore?:object, storePatch?:object}} p
  */
 export function saveRecord({ recordId = null, record: fields, newProduct = null, newStore = null, storePatch = null }) {
   return batch((d) => {
     let { productId, storeId } = fields;
     if (newProduct) {
-      const p = stamp({ id: uid(), ...newProduct }, true);
+      const p = normalizeProduct(stamp({ id: uid(), ...newProduct }, true));
       d.products = [...d.products, p];
       productId = p.id;
     }
-    attachBarcode(d, productId, fields.jan);
+    const size = { amount: fields.amount, unit: fields.unit, packCount: fields.packCount };
+    attachBarcode(d, productId, fields.jan, size, { update: !recordId });
     if (newStore) {
       const s = stamp({ id: uid(), ...newStore }, true);
       d.stores = [...d.stores, s];
@@ -438,7 +461,7 @@ export function updateMeta(patch) {
 // バックアップから戻すとき（settings を渡さなければ今の設定のまま）
 export function replaceData({ products: ps, stores: ss, records: rs, list: ls, settings: st }) {
   return batch((d) => {
-    d.products = ps;
+    d.products = ps.map(normalizeProduct);
     d.stores = ss;
     d.records = rs;
     if (Array.isArray(ls)) d.list = ls;

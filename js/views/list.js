@@ -60,7 +60,7 @@ function itemHtml(entry, mode, today) {
   const q = listQtyOf(item);
   const { sub, hereLine } = subLines(entry, mode, today);
   const title = html`<span class="row-title">${name}${done && q > 1 ? html` <span class="qty-tag">×${q}</span>` : ''}</span>`;
-  return html`<li class="list-item${done ? ' is-done' : ''}">
+  return html`<li class="list-item${done ? ' is-done' : ''}" data-key="item:${item.id}:${done ? 'done' : 'todo'}">
     <button type="button" class="check-btn" data-toggle="${item.id}" aria-pressed="${String(done)}" aria-label="${name}を${done ? '買っていないに戻す' : '買った'}"></button>
     ${p ? thumb(p) : html`<span class="thumb" data-fallback="📝" aria-hidden="true"></span>`}
     ${p
@@ -77,7 +77,7 @@ function itemHtml(entry, mode, today) {
 function otherHtml(p, sum, mode) {
   const best = sum?.best || null;
   const t = best ? unitPriceText(best.rankPrice, p, mode) : null;
-  return html`<li><button type="button" class="row suggest-row add-row" data-add-product="${p.id}" aria-label="${p.name}を買うものに入れる">
+  return html`<li data-key="other:${p.id}"><button type="button" class="row suggest-row add-row" data-add-product="${p.id}" aria-label="${p.name}を買うものに入れる">
     ${thumb(p)}
     <span class="row-main is-wrap">
       <span class="row-title">${p.name}</span>

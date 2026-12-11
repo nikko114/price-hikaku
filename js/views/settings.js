@@ -45,6 +45,9 @@ function backupBoxHtml() {
     </div>`;
 }
 
+// 使用量の表示（前に計算した値を先に出しておく。設定を切り替えて描き直すたびに文字が入れ替わらないように）
+let usageText = '';
+
 export default {
   live: true,
   render(el) {
@@ -105,7 +108,7 @@ export default {
               </select>
             </div>
             <div class="field">
-              <p class="field-hint">位置情報の許可は「📍 現在地からお店を探す」を押したときだけ聞きます。地図データから探すときだけ、現在地の座標を OpenStreetMap のサーバー（Overpass API）に送ります。</p>
+              <p class="field-hint">位置情報の許可は「📍 現在地からお店を探す」を押したときだけ聞きます。地図データから探すときだけ、現在地の座標を OpenStreetMap のデータの検索サーバー（Photon・Nominatim。つながらないときは Overpass API）に送ります。</p>
               <p class="osm-credit">地図データ © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>
             </div>
           </div>
@@ -121,7 +124,7 @@ export default {
           <div class="card">
             <div class="field">
               <p class="field-text">商品 ${counts.products}件 ・ お店 ${counts.stores}件 ・ 記録 ${counts.records}件</p>
-              <p class="field-hint" data-ref="usage">使用量を計算しています…</p>
+              <p class="field-hint" data-ref="usage">${usageText || '使用量を計算しています…'}</p>
             </div>
             <div class="field">
               <button type="button" class="btn is-danger is-block" data-act="clear">${icons.trash}<span>すべてのデータを削除</span></button>
@@ -150,12 +153,9 @@ export default {
       } catch {
         persisted = null;
       }
+      usageText = `データ ${fmtBytes(local)} ・ 写真 ${img.count}枚（${fmtBytes(img.bytes)}）${persisted === true ? ' ・ 🛡 消されにくい設定になっています' : ''}`;
       const box = el.querySelector('[data-ref="usage"]');
-      if (box) {
-        mount(box, html`データ ${fmtBytes(local)} ・ 写真 ${img.count}枚（${fmtBytes(img.bytes)}）${
-          persisted === true ? ' ・ 🛡 消されにくい設定になっています' : ''
-        }`);
-      }
+      if (box && box.textContent !== usageText) box.textContent = usageText;
     })();
 
     async function prepare() {

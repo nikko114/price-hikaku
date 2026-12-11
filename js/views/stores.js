@@ -96,7 +96,7 @@ export default {
                     `記録 ${recordCount.get(s.id) || 0}件`,
                     lastDate.get(s.id) ? relativeDay(lastDate.get(s.id), today) : '',
                   ].filter(Boolean).join(' ・ ');
-                  return html`<li><a class="row" href="#/stores/${s.id}">
+                  return html`<li data-key="store:${s.id}"><a class="row" href="#/stores/${s.id}">
                     <span class="thumb" data-fallback="🏪" aria-hidden="true"></span>
                     <span class="row-main">
                       <span class="row-title">${s.name}</span>

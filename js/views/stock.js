@@ -70,7 +70,7 @@ function rowHtml(p, today) {
     Number.isFinite(p.stockMin) ? `${fmtStock(p.stockMin)}${unit}以下で知らせる` : '',
     p.stockUpdatedAt ? updatedText(relativeDay(todayStr(new Date(p.stockUpdatedAt)), today)) : '',
   ].filter(Boolean).join(' ・ ');
-  return html`<li class="stock-row${low ? ' is-low' : ''}">
+  return html`<li class="stock-row${low ? ' is-low' : ''}" data-key="stock:${p.id}">
     ${thumb(p)}
     <span class="row-main is-wrap">
       <a class="row-title stock-link" href="#/products/${p.id}">${p.name}</a>
@@ -88,7 +88,7 @@ function rowHtml(p, today) {
 // 「編集」中: 一覧に出すかどうかのスイッチ
 function editRowHtml(p) {
   const shown = isStockShown(p);
-  return html`<li class="stock-row${shown ? '' : ' is-hidden'}">
+  return html`<li class="stock-row${shown ? '' : ' is-hidden'}" data-key="show:${p.id}">
     ${thumb(p)}
     <label class="row-main stock-show" for="show-${p.id}">
       <span class="row-title">${p.name}</span>

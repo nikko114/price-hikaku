@@ -6,6 +6,8 @@ import {
   excludeRegistered, nearbyStores, autoPick, mapsUrl, hasLocation,
   findCachedCell, itemsFromCell, addCell, overpassFailed, OSM_CACHE_TTL, OSM_CACHE_STALE_MAX, OVERPASS_ENDPOINTS,
   parseNominatim, viewboxAround, mergeCandidates, NOMINATIM_QUERIES,
+  SHOP_TYPES, MAIN_SHOPS, SMALL_SHOPS, SEARCH_RADIUS, SMALL_RADIUS, photonUrl, parsePhoton,
+  nominatimLookupUrl, LOOKUP_MAX, enrichCandidates, rankCandidates, isRoughPosition,
 } from '../js/geo.js';
 
 const TOKYO_STATION = { lat: 35.6812, lng: 139.7671 };
@@ -45,10 +47,12 @@ test('storeNameFromTags: name ＋ branch、なければ町名', () => {
   assert.equal(storeNameFromTags({ shop: 'convenience' }), '');
 });
 
-test('chainFromTags: brand:ja → brand → (branch があれば) name', () => {
+test('chainFromTags: brand:ja → (branch があれば) name → brand', () => {
   assert.equal(chainFromTags({ brand: '7-ELEVEN', 'brand:ja': 'セブン-イレブン' }), 'セブン-イレブン');
   assert.equal(chainFromTags({ brand: 'AEON' }), 'AEON');
   assert.equal(chainFromTags({ name: 'イオン', branch: '〇〇店' }), 'イオン');
+  // brand が英語でも、支店名が分かれていれば日本語の name をチェーン名に
+  assert.equal(chainFromTags({ name: 'ファミリーマート', branch: '丸の内オアゾ店', brand: 'FamilyMart' }), 'ファミリーマート');
   assert.equal(chainFromTags({ name: '駅弁屋 祭' }), '');
 });
 
@@ -127,7 +131,7 @@ test('mapsUrl / hasLocation', () => {
   assert.equal(hasLocation(null), false);
 });
 
-test('サーバーは3つ（混んでいたら次へ）', () => {
+test('Overpass のサーバーは3つ（Photon が使えないときの予備。つながらなければ次へ）', () => {
   assert.equal(OVERPASS_ENDPOINTS.length, 3);
   for (const url of OVERPASS_ENDPOINTS) assert.match(url, /^https:\/\/.+\/interpreter$/);
 });
@@ -205,4 +209,111 @@ test('viewboxAround / Nominatim で探す種類', () => {
   assert.ok(Math.abs(north - 35.004492) < 1e-6 && Math.abs(south - 34.995508) < 1e-6);
   assert.ok(Math.abs(east - 135.005483) < 2e-6 && Math.abs(west - 134.994517) < 2e-6);
   assert.deepEqual(NOMINATIM_QUERIES, ['supermarket', 'convenience store', 'chemist']);
+});
+
+// ---- Photon（主に使う検索）と Nominatim の lookup（支店名をくわしく） ----
+const photonFx = JSON.parse(readFileSync(new URL('./fixtures/photon-tokyo-station.json', import.meta.url), 'utf8'));
+const STATION = { lat: 35.6812, lng: 139.7671 };
+
+test('探すお店の種類: スーパーなど（遠くまで）とコンビニ・専門店（近くだけ）に分ける', () => {
+  assert.deepEqual([...MAIN_SHOPS, ...SMALL_SHOPS].sort(), [...SHOP_TYPES].sort());
+  assert.equal(MAIN_SHOPS.filter((t) => SMALL_SHOPS.includes(t)).length, 0);
+  for (const t of ['supermarket', 'chemist', 'wholesale', 'department_store']) assert.ok(MAIN_SHOPS.includes(t), t);
+  assert.ok(SMALL_SHOPS.includes('convenience'));
+  assert.ok(SEARCH_RADIUS > SMALL_RADIUS && SMALL_RADIUS >= 500);
+});
+
+test('photonUrl: 近い順に探す（半径は km、種類は osm_tag を並べる、言語は現地の名前）', () => {
+  const url = new URL(photonUrl({ lat: 35, lng: 135 }, 3000, ['supermarket', 'chemist'], 40));
+  assert.equal(url.origin + url.pathname, 'https://photon.komoot.io/reverse');
+  assert.equal(url.searchParams.get('lat'), '35.000000');
+  assert.equal(url.searchParams.get('lon'), '135.000000');
+  assert.equal(url.searchParams.get('radius'), '3');
+  assert.equal(url.searchParams.get('limit'), '40');
+  assert.equal(url.searchParams.get('lang'), 'default'); // 'ja' だと 400 になる
+  assert.deepEqual(url.searchParams.getAll('osm_tag'), ['shop:supermarket', 'shop:chemist']);
+});
+
+test('parsePhoton: 実データ（東京駅周辺）→ OSM の ID・種類・町名つきの候補', () => {
+  const items = parsePhoton(photonFx.main, STATION);
+  assert.equal(items.length, photonFx.main.features.length);
+  const seijo = items.find((c) => c.name === '成城石井');
+  assert.equal(seijo.osmId, 'node/11370968865');
+  assert.equal(seijo.shop, 'supermarket');
+  assert.equal(seijo.chain, '');
+  assert.equal(seijo.area, '丸の内一丁目');
+  assert.ok(Math.abs(seijo.distance - 137) < 3, `${seijo.distance}`);
+  assert.ok(items.some((c) => c.osmId.startsWith('way/')), 'way も node と同じ形の ID');
+  for (let i = 1; i < items.length; i += 1) assert.ok(items[i - 1].distance <= items[i].distance);
+  // 数字だけの町名は使わない／名前・ID・座標のないものは飛ばす
+  const odd = parsePhoton({ features: [
+    { geometry: { coordinates: [135, 35] }, properties: { osm_type: 'N', osm_id: 1, osm_key: 'shop', osm_value: 'supermarket', name: 'A', locality: '1', district: '千代田区' } },
+    { geometry: { coordinates: [135, 35] }, properties: { osm_type: 'N', osm_id: 2, osm_key: 'shop', osm_value: 'supermarket' } },
+    { geometry: { coordinates: [135, 35] }, properties: { osm_type: 'X', osm_id: 3, name: 'C' } },
+    { geometry: {}, properties: { osm_type: 'W', osm_id: 4, name: 'D' } },
+  ] }, { lat: 35, lng: 135 });
+  assert.deepEqual(odd.map((c) => [c.name, c.area]), [['A', '千代田区']]);
+  assert.deepEqual(parsePhoton(null, STATION), []);
+});
+
+test('rankCandidates: 近い順。ただしコンビニ・専門店・モールは2倍遠いものとして後ろに', () => {
+  const c = (name, shop, distance) => ({ osmId: name, name, shop, distance });
+  const ranked = rankCandidates([c('コンビニ近い', 'convenience', 100), c('スーパー', 'supermarket', 300), c('コンビニ', 'convenience', 200), c('モール', 'mall', 140), c('薬局', 'chemist', 250)]);
+  assert.deepEqual(ranked.map((x) => x.name), ['コンビニ近い', '薬局', 'モール', 'スーパー', 'コンビニ']);
+});
+
+test('nominatimLookupUrl: N/W/R ＋ 番号を50件まで', () => {
+  const url = new URL(nominatimLookupUrl(['node/1', 'way/22', 'relation/333']));
+  assert.equal(url.origin + url.pathname, 'https://nominatim.openstreetmap.org/lookup');
+  assert.equal(url.searchParams.get('osm_ids'), 'N1,W22,R333');
+  assert.equal(url.searchParams.get('extratags'), '1');
+  assert.equal(url.searchParams.get('namedetails'), '1');
+  assert.equal(url.searchParams.get('accept-language'), 'ja');
+  const many = Array.from({ length: 80 }, (_, i) => `node/${i + 1}`);
+  assert.equal(new URL(nominatimLookupUrl(many)).searchParams.get('osm_ids').split(',').length, LOOKUP_MAX);
+});
+
+test('enrichCandidates: 実データ。支店名つきの名前・チェーン名にする（lookup にないものはそのまま）', () => {
+  const merged = mergeCandidates(parsePhoton(photonFx.main, STATION), parsePhoton(photonFx.small, STATION));
+  const rich = enrichCandidates(merged, photonFx.lookup);
+  const byId = (id) => rich.find((c) => c.osmId === id);
+  assert.equal(byId('node/11370968865').name, '成城石井 東京駅一番街店');
+  assert.equal(byId('node/11370968865').chain, '成城石井');
+  assert.equal(byId('node/13534260223').name, 'アインズ&トルペ 東京駅店');
+  assert.equal(byId('node/13027480843').name, 'イータリー 丸の内店'); // Photon では英語の Eataly
+  assert.equal(byId('node/13027480843').area, '', '支店名がわかれば町名は出さない');
+  assert.equal(byId('node/13027480843').shop, 'supermarket', '座標・種類は Photon のまま');
+  const newDays = rich.find((c) => c.osmId === 'node/12705200890');
+  assert.equal(newDays.name, 'NewDays');
+  assert.equal(newDays.area, '丸の内一丁目', '支店名がないお店は町名で区別');
+  const notInLookup = { osmId: 'node/999', name: 'テスト', chain: '', shop: 'supermarket', lat: 35, lng: 135, distance: 10 };
+  assert.deepEqual(enrichCandidates([notInLookup], photonFx.lookup), [notInLookup]);
+  assert.equal(enrichCandidates(merged, null).length, merged.length);
+});
+
+test('検索結果のキャッシュ: 一部しか探せなかった結果は、つながらないときの予備にだけ使う', () => {
+  const now = Date.parse('2026-12-11T00:00:00Z');
+  const here = { lat: 35.0, lng: 135.0 };
+  const items = [{ osmId: 'node/1', name: 'テストストア', shop: 'supermarket', lat: 35.001, lng: 135.0, distance: 111 }];
+  const cache = addCell({}, here, 3000, items, now, { partial: true });
+  assert.equal(findCachedCell(cache, here, 3000, now + 1000, OSM_CACHE_TTL), null);
+  assert.ok(findCachedCell(cache, here, 3000, now + 1000, OSM_CACHE_STALE_MAX, { allowPartial: true }));
+  const full = addCell(cache, here, 3000, items, now + 2000);
+  assert.ok(findCachedCell(full, here, 3000, now + 3000, OSM_CACHE_TTL), '全部探せたら上書き');
+});
+
+test('itemsFromCell: キャッシュの結果も、スーパーなどを先に並べる', () => {
+  const cell = { lat: 35, lng: 135, radius: 3000, at: 0, items: [
+    { osmId: 'node/1', name: 'コンビニ', shop: 'convenience', lat: 35.0015, lng: 135 },
+    { osmId: 'node/2', name: 'スーパー', shop: 'supermarket', lat: 35.0025, lng: 135 },
+  ] };
+  assert.deepEqual(itemsFromCell(cell, { lat: 35, lng: 135 }, 3000).map((c) => c.name), ['スーパー', 'コンビニ']);
+});
+
+test('isRoughPosition: 誤差 300m より大きい（「正確な位置情報」がオフなど）', () => {
+  assert.equal(isRoughPosition({ accuracy: 20 }), false);
+  assert.equal(isRoughPosition({ accuracy: 300 }), false);
+  assert.equal(isRoughPosition({ accuracy: 3200 }), true);
+  assert.equal(isRoughPosition({}), true);
+  assert.equal(isRoughPosition(null), false);
 });

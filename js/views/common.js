@@ -7,12 +7,16 @@ import { todayStr } from '../format.js';
 import * as state from '../state.js';
 import { isLow } from '../stock.js';
 import { PRODUCT_SORTS, normalizeSort, productComparator } from '../sorting.js';
+import { cachedImageUrl } from '../images.js';
 
 // 商品の写真（なければカテゴリの絵文字 or 名前の1文字目）
+// 一度読み込んだ写真はすぐに出す（描き直すたびに、絵文字→写真とちらつかないように）
 export function thumb(product, { size = '' } = {}) {
   const fallback = categoryEmoji(product.category, state.settings()) || [...(product.name || '?')][0];
-  return html`<span class="thumb ${size}" data-fallback="${fallback}" aria-hidden="true">${
-    product.imageId ? html`<img data-img="${product.imageId}" data-variant="${size === 'is-hero' ? 'full' : 'thumb'}" alt="">` : ''
+  const variant = size === 'is-hero' ? 'full' : 'thumb';
+  const src = product.imageId ? cachedImageUrl(product.imageId, variant) : null;
+  return html`<span class="thumb ${size}${src ? ' has-img' : ''}" data-fallback="${fallback}" aria-hidden="true">${
+    product.imageId ? html`<img data-img="${product.imageId}" data-variant="${variant}" ${src ? html`src="${src}"` : ''} alt="">` : ''
   }</span>`;
 }
 

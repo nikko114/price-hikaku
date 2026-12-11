@@ -1,13 +1,17 @@
-// 位置情報と、OpenStreetMap（Overpass API）での周辺のお店検索
+// 位置情報と、OpenStreetMap のデータを使った周辺のお店検索
+//   1) Photon（近い順に返してくれる検索サーバー）で、お店の種類を指定して探す
+//   2) Nominatim の lookup で、支店名・チェーン名をくわしくする（Photon の結果には支店名がない）
+//   3) Photon につながらないときは、Nominatim（種類ごとの検索）と Overpass API で探す
 // 前半は DOM に触らない純粋関数（tests/geo.test.js でテスト）
 import { normalizeText } from './search.js';
 
-// 公開されている Overpass API のサーバー（混んでいたら次へ。どれも無料・登録不要）
+// 公開されている Overpass API のサーバー（つながらなければ次へ。どれも無料・登録不要）
 // https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances
+// 返事に10秒以上かかったり、壊れていたりすることがあるので、Photon が使えないときの予備にだけ使う
 export const OVERPASS_ENDPOINTS = [
-  'https://overpass.private.coffee/api/interpreter',
   'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
 ];
 
 // 探すお店の種類（OpenStreetMap の shop=…）
@@ -34,6 +38,16 @@ export const SHOP_LABELS = {
   houseware: '生活雑貨',
 };
 export const SHOP_TYPES = Object.keys(SHOP_LABELS);
+
+// 値段を比べに行くお店（遠くまで探して、一覧でも上に出す）と、コンビニ・専門店など（近くだけ）
+export const MAIN_SHOPS = ['supermarket', 'wholesale', 'department_store', 'mall', 'chemist', 'variety_store', 'doityourself', 'hardware', 'greengrocer', 'butcher', 'seafood'];
+export const SMALL_SHOPS = SHOP_TYPES.filter((t) => !MAIN_SHOPS.includes(t));
+export const SEARCH_RADIUS = 3000; // スーパーなどを探す範囲（m）
+export const SMALL_RADIUS = 1000; // コンビニ・専門店を探す範囲（m）
+// 並べるとき2倍遠いものとして扱う種類（スーパーやドラッグストアを先に）。
+// ショッピングモールは建物全体なので、中のお店（スーパーなど）を先に出す
+const LOW_PRIORITY = new Set([...SMALL_SHOPS, 'mall']);
+const LOW_WEIGHT = 2;
 
 const EARTH_R = 6371008.8;
 const rad = (d) => (d * Math.PI) / 180;
@@ -71,12 +85,16 @@ export function storeNameFromTags(tags = {}) {
   return `${base} ${suffix}`;
 }
 
-// チェーン名: brand:ja → brand。どちらもなく branch があれば name
+// チェーン名: brand:ja → （branch があれば）name → brand
+// （brand は英語のことが多い: FamilyMart など。支店名が分かれていれば name がそのままチェーン名）
 export function chainFromTags(tags = {}) {
-  const brand = String(tags['brand:ja'] || tags.brand || '').trim();
-  if (brand) return brand;
-  if (tags.branch || tags['branch:ja']) return String(tags['name:ja'] || tags.name || '').trim();
-  return '';
+  const brandJa = String(tags['brand:ja'] || '').trim();
+  if (brandJa) return brandJa;
+  if (tags.branch || tags['branch:ja']) {
+    const name = String(tags['name:ja'] || tags.name || '').trim();
+    if (name) return name;
+  }
+  return String(tags.brand || '').trim();
 }
 
 // Overpass の結果 → お店の候補（近い順。同じ名前で40m以内の重複はまとめる）
@@ -155,6 +173,85 @@ export function parseNominatim(list, origin) {
   return dedupeCandidates(items);
 }
 
+// ---- Photon（https://photon.komoot.io）。OpenStreetMap のデータを、近い順に返してくれる ----
+export const PHOTON_URL = 'https://photon.komoot.io/reverse';
+const OSM_TYPE_NAMES = { N: 'node', W: 'way', R: 'relation' };
+
+// radius は m。種類（shop=…）はいくつでも指定でき、どれかに当てはまるものが返る
+export function photonUrl({ lat, lng }, radius, shops, limit) {
+  const params = new URLSearchParams({
+    lat: lat.toFixed(6),
+    lon: lng.toFixed(6),
+    radius: String(radius / 1000), // km
+    limit: String(limit),
+    lang: 'default', // 現地の名前（日本なら日本語）。'ja' は受け付けない
+  });
+  for (const shop of shops) params.append('osm_tag', `shop:${shop}`);
+  return `${PHOTON_URL}?${params}`;
+}
+
+// Photon の結果（GeoJSON）→ お店の候補。支店名はないので、町名（area）を区別に使う
+export function parsePhoton(json, origin) {
+  const items = [];
+  for (const f of json?.features || []) {
+    const p = f?.properties || {};
+    const [lng, lat] = f?.geometry?.coordinates || [];
+    const type = OSM_TYPE_NAMES[p.osm_type];
+    const name = String(p.name || '').trim();
+    if (!type || !p.osm_id || !name || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    items.push({
+      osmId: `${type}/${p.osm_id}`,
+      name,
+      chain: '',
+      shop: p.osm_key === 'shop' ? String(p.osm_value || '') : '',
+      area: [p.locality, p.district].map((x) => String(x || '').trim()).find((x) => x && !/^[\d\s-]+$/.test(x)) || '',
+      lat,
+      lng,
+      distance: origin ? distanceM(origin, { lat, lng }) : NaN,
+    });
+  }
+  return dedupeCandidates(items);
+}
+
+// Nominatim の lookup（OSM の ID から、すべてのタグを取る。1回50件まで）
+export const NOMINATIM_LOOKUP_URL = 'https://nominatim.openstreetmap.org/lookup';
+export const LOOKUP_MAX = 50;
+
+export function nominatimLookupUrl(osmIds) {
+  const ids = osmIds.slice(0, LOOKUP_MAX).map((id) => {
+    const [type, num] = String(id).split('/');
+    return `${type.charAt(0).toUpperCase()}${num}`;
+  });
+  const params = new URLSearchParams({ osm_ids: ids.join(','), format: 'jsonv2', extratags: '1', namedetails: '1', 'accept-language': 'ja' });
+  return `${NOMINATIM_LOOKUP_URL}?${params}`;
+}
+
+// lookup の結果で、名前（支店名つき）とチェーン名をくわしくする。見つからないものはそのまま
+export function enrichCandidates(items, lookupList) {
+  const tagsById = new Map();
+  for (const x of Array.isArray(lookupList) ? lookupList : []) {
+    if (!x?.osm_type || !x.osm_id) continue;
+    const tags = { ...(x.extratags || {}), ...(x.namedetails || {}) };
+    if (!tags.name && x.name) tags.name = x.name;
+    tagsById.set(`${x.osm_type}/${x.osm_id}`, tags);
+  }
+  return dedupeCandidates(
+    items.map((c) => {
+      const tags = tagsById.get(c.osmId);
+      if (!tags) return c;
+      const hasBranch = !!(tags.branch || tags['branch:ja']);
+      // 支店名がわかれば、区別のための町名はいらない
+      return { ...c, name: storeNameFromTags(tags) || c.name, chain: chainFromTags(tags) || c.chain, area: hasBranch ? '' : c.area };
+    }),
+  );
+}
+
+// 並べる順: 近い順。ただしコンビニ・専門店・モールは2倍遠いものとして扱う（スーパーやドラッグストアを先に）
+export function rankCandidates(items) {
+  const score = (c) => c.distance * (LOW_PRIORITY.has(c.shop) ? LOW_WEIGHT : 1);
+  return [...items].sort((a, b) => score(a) - score(b) || a.distance - b.distance);
+}
+
 const nameKey = (s) => normalizeText(s).replace(/\s/g, '');
 
 // すでに登録してあるお店は候補から外す（OSM の ID が同じ・同じ名前で近い・同じ名前で位置なし）
@@ -186,16 +283,18 @@ export function autoPick(nearby, pos, { maxDistance = 150, maxAccuracy = 100, ma
 }
 
 // ---- 周辺のお店の検索結果のキャッシュ（端末に保存。同じあたりでは問い合わせない） ----
+// 一部のサーバーにしかつながらなかった結果（partial）は、つながらないときの予備にだけ使う
 export const OSM_CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7日はそのまま使う
 export const OSM_CACHE_STALE_MAX = 60 * 24 * 60 * 60 * 1000; // つながらないときは60日前の結果まで使う
 export const OSM_CACHE_REUSE_M = 150; // 前に探した地点から150m以内なら使い回す
 const OSM_CACHE_MAX = 40;
 
 // 使える検索結果（maxAge 以内・同じ半径・いちばん近い地点）
-export function findCachedCell(cache, pos, radius, now, maxAge) {
+export function findCachedCell(cache, pos, radius, now, maxAge, { allowPartial = false } = {}) {
   let best = null;
   for (const cell of Object.values(cache || {})) {
     if (!cell || cell.radius !== radius || !Array.isArray(cell.items) || !(now - cell.at <= maxAge)) continue;
+    if (cell.partial && !allowPartial) continue;
     const d = distanceM(pos, cell);
     if (d > OSM_CACHE_REUSE_M) continue;
     if (!best || d < best.d) best = { cell, d };
@@ -205,15 +304,16 @@ export function findCachedCell(cache, pos, radius, now, maxAge) {
 
 // キャッシュの結果を、いまの場所からの距離で並べ直す
 export function itemsFromCell(cell, pos, radius) {
-  return cell.items
-    .map((c) => ({ ...c, distance: distanceM(pos, c) }))
-    .filter((c) => c.distance <= radius + OSM_CACHE_REUSE_M)
-    .sort((a, b) => a.distance - b.distance);
+  return rankCandidates(
+    cell.items.map((c) => ({ ...c, distance: distanceM(pos, c) })).filter((c) => c.distance <= radius + OSM_CACHE_REUSE_M),
+  );
 }
 
-export function addCell(cache, pos, radius, items, now) {
+export function addCell(cache, pos, radius, items, now, { partial = false } = {}) {
   const key = `${pos.lat.toFixed(3)},${pos.lng.toFixed(3)},${radius}`;
+  // eslint-disable-next-line no-unused-vars
   const cell = { lat: pos.lat, lng: pos.lng, radius, at: now, items: items.map(({ distance, ...rest }) => rest) };
+  if (partial) cell.partial = true;
   const entries = Object.entries({ ...cache, [key]: cell })
     .filter(([, c]) => c && now - c.at <= OSM_CACHE_STALE_MAX)
     .sort((a, b) => b[1].at - a[1].at)
@@ -260,12 +360,18 @@ export function osmErrorMessage(err) {
     case 'offline':
       return '電波がないので、周辺のお店は探せません。';
     case 'busy':
-      return '地図データのサーバーが混んでいて、周辺のお店を探せませんでした。少し待ってから「もう一度」を押してください。';
+      return '地図データの検索サーバーが混んでいて、周辺のお店を探せませんでした。少し待ってから「もう一度」を押してください。';
     case 'osmTimeout':
-      return '地図データのサーバーから返事がありませんでした（電波が弱いか、サーバーが混んでいます）。';
+      return '地図データの検索サーバーから返事がありませんでした（電波が弱いかもしれません）。';
     default:
       return '周辺のお店を探せませんでした（通信エラー）。';
   }
+}
+
+// 誤差がこれより大きいと、近くのお店を正しく選べない（iPhone の「正確な位置情報」がオフなど）
+export const ROUGH_ACCURACY_M = 300;
+export function isRoughPosition(pos) {
+  return !!pos && !(pos.accuracy <= ROUGH_ACCURACY_M);
 }
 
 let lastPos = null; // { lat, lng, accuracy, at }
@@ -309,14 +415,18 @@ export function getPosition({ maxAgeMs = 60_000, timeout = 15_000 } = {}) {
   });
 }
 
-// ---- 周辺のお店の検索（Overpass API） ----
+// ---- 周辺のお店の検索 ----
 
-const OSM_CACHE_KEY = 'ph.osmCache.v1';
-const PREFERRED_KEY = 'ph.osmServer.v1';
+const OSM_CACHE_KEY = 'ph.osmCache.v2'; // v1 は 500m の範囲で探した結果（一部だけの結果も入っていた）
+const OLD_CACHE_KEYS = ['ph.osmCache.v1', 'ph.osmServer.v1'];
+const PREFERRED_KEY = 'ph.osmServer.v2';
 const cooldownUntil = new Map(); // 429 などで断られたサーバーは30秒休ませる（利用ルール）
-let preferred = null; // 最後に返事をくれたサーバーを、次（アプリを開き直したあとも）は最初に使う
+let preferred = null; // 最後に返事をくれた Overpass のサーバーを、次（アプリを開き直したあとも）は最初に使う
 try {
-  preferred = typeof localStorage === 'undefined' ? null : localStorage.getItem(PREFERRED_KEY);
+  if (typeof localStorage !== 'undefined') {
+    for (const key of OLD_CACHE_KEYS) localStorage.removeItem(key);
+    preferred = localStorage.getItem(PREFERRED_KEY);
+  }
 } catch {
   preferred = null;
 }
@@ -356,28 +466,80 @@ export function clearOsmCache() {
   }
 }
 
-function endpointOrder(now = Date.now()) {
-  const list = [...OVERPASS_ENDPOINTS];
-  if (preferred && list.includes(preferred)) {
-    list.splice(list.indexOf(preferred), 1);
-    list.unshift(preferred);
+function fetchWithTimeout(url, options, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { ...options, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const toGeoError = (err) => (err instanceof GeoError ? err : new GeoError(err?.name === 'AbortError' ? 'osmTimeout' : 'osm'));
+
+// JSON を取ってくる。断られた（429・5xx）ら 'busy'、時間切れは 'osmTimeout'（status に HTTP の番号）
+async function fetchJson(url, ms) {
+  let res;
+  try {
+    res = await fetchWithTimeout(url, {}, ms);
+  } catch (err) {
+    throw toGeoError(err);
   }
-  const ready = list.filter((url) => !(cooldownUntil.get(url) > now));
-  return ready.length ? ready : list;
+  if (!res.ok) {
+    const err = new GeoError(res.status === 429 || res.status >= 500 ? 'busy' : 'osm');
+    err.status = res.status;
+    throw err;
+  }
+  try {
+    return await res.json();
+  } catch {
+    throw new GeoError('osm');
+  }
+}
+
+// Photon: スーパーなど（遠くまで）と、コンビニ・専門店（近くだけ）を同時に探す
+async function queryPhoton(pos, radius) {
+  const requests = [
+    photonUrl(pos, radius, MAIN_SHOPS, 40),
+    photonUrl(pos, Math.min(radius, SMALL_RADIUS), SMALL_SHOPS, 25),
+  ];
+  const results = await Promise.allSettled(requests.map((url) => fetchJson(url, 10_000)));
+  const ok = results.filter((r) => r.status === 'fulfilled');
+  for (const r of results) if (r.status === 'rejected') console.warn('Photon:', r.reason?.kind || r.reason);
+  if (!ok.length) throw toGeoError(results[0].reason);
+  return { items: mergeCandidates(...ok.map((r) => parsePhoton(r.value, pos))), complete: ok.length === results.length };
+}
+
+let nominatimPausedUntil = 0;
+
+function pauseNominatim(err) {
+  if (err?.status === 429) nominatimPausedUntil = Date.now() + 60_000; // 断られたら1分休む（利用ルール）
+}
+
+// Photon の結果の名前を、Nominatim でくわしくする（支店名・チェーン名）。失敗したらそのまま（ok: false）
+async function enrichFromNominatim(items) {
+  if (!items.length) return { items, ok: true };
+  if (Date.now() < nominatimPausedUntil) return { items, ok: false };
+  try {
+    const list = await fetchJson(nominatimLookupUrl(rankCandidates(items).map((c) => c.osmId)), 8000);
+    return { items: enrichCandidates(items, list), ok: true };
+  } catch (err) {
+    pauseNominatim(err);
+    console.warn('Nominatim lookup:', err?.kind || err);
+    return { items, ok: false };
+  }
 }
 
 /**
- * サーバーに順番に問い合わせる。返事が遅ければ hedgeMs 後に次のサーバーにも聞き、
+ * Overpass のサーバーに順番に問い合わせる。返事が遅ければ hedgeMs 後に次のサーバーにも聞き、
  * 断られたり失敗したらすぐ次へ。最初に返ってきた結果を使う。
  */
-function queryOverpass(query, { hedgeMs = 3000, attemptTimeoutMs = 9000, onSlow } = {}) {
+function queryOverpass(query, { hedgeMs = 6000, attemptTimeoutMs = 20_000 } = {}) {
   const endpoints = endpointOrder();
   return new Promise((resolve, reject) => {
     let next = 0;
     let running = 0;
     let finished = false;
     let lastErr = null;
-    let slowNotified = false;
     const controllers = new Set();
 
     const finish = (fn, value) => {
@@ -399,13 +561,7 @@ function queryOverpass(query, { hedgeMs = 3000, attemptTimeoutMs = 9000, onSlow 
       const ctrl = new AbortController();
       controllers.add(ctrl);
       const timer = setTimeout(() => ctrl.abort(), attemptTimeoutMs);
-      const hedge = setTimeout(() => {
-        if (!slowNotified) {
-          slowNotified = true;
-          onSlow?.();
-        }
-        launch();
-      }, hedgeMs);
+      const hedge = setTimeout(launch, hedgeMs);
       let failed = false;
       fetch(url, {
         method: 'POST',
@@ -419,7 +575,7 @@ function queryOverpass(query, { hedgeMs = 3000, attemptTimeoutMs = 9000, onSlow 
             throw new GeoError('busy');
           }
           if (!res.ok) throw new GeoError(res.status >= 500 ? 'busy' : 'osm');
-          const json = await res.json();
+          const json = await res.json(); // 壊れたサーバーは HTML のエラーページを 200 で返す → ここで失敗あつかい
           if (overpassFailed(json)) throw new GeoError('busy');
           rememberServer(url);
           finish(resolve, json);
@@ -427,7 +583,7 @@ function queryOverpass(query, { hedgeMs = 3000, attemptTimeoutMs = 9000, onSlow 
         .catch((err) => {
           failed = true;
           if (finished) return;
-          lastErr = err instanceof GeoError ? err : new GeoError(err?.name === 'AbortError' ? 'osmTimeout' : 'osm');
+          lastErr = toGeoError(err);
           console.warn(`Overpass: ${url} → ${lastErr.kind}`, err);
         })
         .finally(() => {
@@ -445,17 +601,17 @@ function queryOverpass(query, { hedgeMs = 3000, attemptTimeoutMs = 9000, onSlow 
   });
 }
 
-let nominatimPausedUntil = 0;
-
-function fetchWithTimeout(url, options, ms) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms);
-  return fetch(url, { ...options, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+function endpointOrder(now = Date.now()) {
+  const list = [...OVERPASS_ENDPOINTS];
+  if (preferred && list.includes(preferred)) {
+    list.splice(list.indexOf(preferred), 1);
+    list.unshift(preferred);
+  }
+  const ready = list.filter((url) => !(cooldownUntil.get(url) > now));
+  return ready.length ? ready : list;
 }
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// 種類ごとに1秒あけて順番に探す。見つかるたびに onItems を呼ぶ
+// Nominatim の種類ごとの検索（Photon が使えないときの予備）。1秒あけて順番に。見つかるたびに onItems を呼ぶ
 async function queryNominatim(pos, radius, onItems) {
   if (Date.now() < nominatimPausedUntil) throw new GeoError('busy');
   const viewbox = viewboxAround(pos, radius);
@@ -475,78 +631,91 @@ async function queryNominatim(pos, radius, onItems) {
       'accept-language': 'ja',
     });
     try {
-      const res = await fetchWithTimeout(`${NOMINATIM_URL}?${params}`, {}, 10_000);
-      if (res.status === 429) {
-        nominatimPausedUntil = Date.now() + 60_000; // 断られたら1分休む
-        lastErr = new GeoError('busy');
-        break;
-      }
-      if (!res.ok) {
-        lastErr = new GeoError(res.status >= 500 ? 'busy' : 'osm');
-        continue;
-      }
-      const items = parseNominatim(await res.json(), pos).filter((c) => c.distance <= radius * 1.1);
+      const items = parseNominatim(await fetchJson(`${NOMINATIM_URL}?${params}`, 10_000), pos).filter((c) => c.distance <= radius * 1.1);
       found = mergeCandidates(found, items);
       ok += 1;
       onItems(found);
     } catch (err) {
-      lastErr = err instanceof GeoError ? err : new GeoError(err?.name === 'AbortError' ? 'osmTimeout' : 'osm');
+      lastErr = toGeoError(err);
       console.warn(`Nominatim: ${NOMINATIM_QUERIES[i]} → ${lastErr.kind}`, err);
+      if (lastErr.status === 429) {
+        pauseNominatim(lastErr);
+        break;
+      }
     }
   }
   if (!ok) throw lastErr || new GeoError('osm');
   return found;
 }
 
+// 予備: Nominatim（スーパー・コンビニ・ドラッグストア）と Overpass（ほかの種類も）に同時に聞く
+async function searchFallback(pos, radius, add) {
+  let found = false;
+  let complete = false;
+  const errors = [];
+  await Promise.all([
+    queryOverpass(buildOverpassQuery(pos, radius))
+      .then((json) => {
+        add(parseOverpass(json, pos));
+        found = true;
+        complete = true;
+      })
+      .catch((err) => errors.push(err)),
+    queryNominatim(pos, radius, add)
+      .then(() => {
+        found = true;
+      })
+      .catch((err) => errors.push(err)),
+  ]);
+  if (!found) throw errors.find((e) => e?.kind === 'busy') || errors[0] || new GeoError('osm');
+  return { complete };
+}
+
 /**
- * 周辺のお店を探す。Nominatim（スーパー・コンビニ・ドラッグストア）と Overpass（ほかの種類も）に同時に聞いて、
- * 見つかった分から onPartial で知らせる。
+ * 周辺のお店を探す（近い順。コンビニ・専門店は後ろ寄り）。見つかった分から onPartial で知らせる。
  * @returns {Promise<{items:object[], cachedAt:number|null, stale?:boolean}>}
  *   cachedAt: 端末に保存してあった結果を使ったときの、その検索の時刻
  *   stale: つながらなかったので古い結果を使った
  */
-export async function searchNearbyShops(pos, { radius = 500, force = false, onSlow, onPartial } = {}) {
+export async function searchNearbyShops(pos, { radius = SEARCH_RADIUS, force = false, onPartial } = {}) {
   const cache = loadOsmCache();
   if (!force) {
     const cell = findCachedCell(cache, pos, radius, Date.now(), OSM_CACHE_TTL);
     if (cell) return { items: itemsFromCell(cell, pos, radius), cachedAt: cell.at };
   }
   const fallback = () => {
-    const stale = findCachedCell(cache, pos, radius, Date.now(), OSM_CACHE_STALE_MAX);
+    const stale = findCachedCell(cache, pos, radius, Date.now(), OSM_CACHE_STALE_MAX, { allowPartial: true });
     return stale ? { items: itemsFromCell(stale, pos, radius), cachedAt: stale.at, stale: true } : null;
   };
-  if (navigator.onLine === false) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     const stale = fallback();
     if (stale) return stale;
     throw new GeoError('offline');
   }
 
-  let merged = [];
-  let success = false;
-  const errors = [];
-  const add = (items) => {
-    merged = mergeCandidates(merged, items);
-    onPartial?.(merged);
-  };
-  await Promise.all([
-    queryOverpass(buildOverpassQuery(pos, radius), { onSlow })
-      .then((json) => {
-        add(parseOverpass(json, pos));
-        success = true;
-      })
-      .catch((err) => errors.push(err)),
-    queryNominatim(pos, radius, add)
-      .then(() => {
-        success = true;
-      })
-      .catch((err) => errors.push(err)),
-  ]);
-
-  if (success) {
-    saveOsmCache(addCell(loadOsmCache(), pos, radius, merged, Date.now()));
-    return { items: merged, cachedAt: null };
+  let items = [];
+  let complete = false;
+  try {
+    const r = await queryPhoton(pos, radius);
+    onPartial?.(rankCandidates(r.items));
+    const named = await enrichFromNominatim(r.items);
+    items = named.items;
+    complete = r.complete && named.ok; // 支店名がわからなかったときも、次は探し直す
+  } catch (photonErr) {
+    // Photon につながらない → 予備（近くだけ。Overpass は広い範囲だと重い）
+    const add = (more) => {
+      items = mergeCandidates(items, more);
+      onPartial?.(rankCandidates(items));
+    };
+    try {
+      complete = (await searchFallback(pos, Math.min(radius, SMALL_RADIUS), add)).complete;
+    } catch (err) {
+      const stale = fallback();
+      if (stale) return stale;
+      throw err?.kind ? err : photonErr;
+    }
   }
-  const stale = fallback();
-  if (stale) return stale;
-  throw errors.find((e) => e?.kind === 'busy') || errors[0] || new GeoError('osm');
+  const ranked = rankCandidates(items);
+  saveOsmCache(addCell(loadOsmCache(), pos, radius, ranked, Date.now(), { partial: !complete }));
+  return { items: ranked, cachedAt: null };
 }

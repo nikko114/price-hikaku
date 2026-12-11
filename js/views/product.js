@@ -21,11 +21,11 @@ function stockCardHtml(product) {
     <input id="stock-show" type="checkbox" class="switch" data-ref="stockShow" ${isStockShown(product) ? 'checked' : ''}>
   </div>`;
   if (!isStockShown(product)) {
-    return html`<section class="section"><div class="card stock-card">${showSwitch}</div></section>`;
+    return html`<section class="section" data-key="stock-card"><div class="card stock-card">${showSwitch}</div></section>`;
   }
   const unit = stockUnitOf(product);
   const low = isLow(product);
-  return html`<section class="section">
+  return html`<section class="section" data-key="stock-card">
     <div class="card stock-card${low ? ' is-low' : ''}">
       <div class="field field-inline">
         <span class="field-label">🏠 家にある${low ? html` <span class="badge is-warn">少ない</span>` : ''}</span>
@@ -72,7 +72,7 @@ function rankingHtml(sum, product, mode, today) {
     ${sum.stores.map((s, i) => {
       const diff = s.rankPrice - best.rankPrice;
       const width = Math.max(2, (metric(s.rankPrice, product, mode) / maxMetric) * 100);
-      return html`<li><a class="row rank-row" href="#/stores/${s.storeId}">
+      return html`<li data-key="rank:${s.storeId}"><a class="row rank-row" href="#/stores/${s.storeId}">
         <span class="rank-no ${i === 0 ? 'is-first' : ''}">${i + 1}</span>
         <span class="row-main">
           <span class="row-title">${storeName(s.storeId)}</span>
@@ -101,7 +101,7 @@ function recordsHtml(sum, product, mode, today) {
   return html`<section class="section">
     <h2 class="section-title">記録（${sum.priced.length}件）</h2>
     <ul class="card list">
-      ${sum.priced.map(({ record: r, unitPrice: u }) => html`<li><a class="row record-row" href="#/records/${r.id}/edit">
+      ${sum.priced.map(({ record: r, unitPrice: u }) => html`<li data-key="record:${r.id}"><a class="row record-row" href="#/records/${r.id}/edit">
         <span class="record-date">${fmtDate(r.date, today)}</span>
         <span class="row-main">
           <span class="row-title">${storeName(r.storeId)}</span>

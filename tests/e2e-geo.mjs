@@ -1,6 +1,6 @@
 // 位置情報まわりの画面テスト（Playwright + Chromium）
-// 現在地は Playwright の geolocation で固定し、Overpass API への問い合わせは
-// テスト用の応答（実データと同じ形のタグ。店名は架空）に差し替える。
+// 現在地は Playwright の geolocation で固定し、地図データの検索（Photon・Nominatim・Overpass API）は
+// テスト用の応答（実データと同じ形。店名は架空）に差し替える。
 // 使い方:
 //   python3 -m http.server 8000 &
 //   node tests/e2e-geo.mjs
@@ -18,6 +18,34 @@ const SHOTS = process.env.SHOTS || join(tmpdir(), 'price-hikaku-shots-geo');
 mkdirSync(SHOTS, { recursive: true });
 
 const HERE = { latitude: 35.0, longitude: 135.0, accuracy: 20 };
+
+// Photon（近い順の検索）の応答。支店名はない（町名は locality）
+const feature = (type, id, lat, lon, shop, name) => ({
+  type: 'Feature',
+  geometry: { type: 'Point', coordinates: [lon, lat] },
+  properties: { osm_type: type, osm_id: id, osm_key: 'shop', osm_value: shop, type: 'house', name, locality: 'テスト町', countrycode: 'JP' },
+});
+const PHOTON_MAIN = [
+  feature('W', 1001, 35.0004, 135.0, 'supermarket', 'イオン'),
+  feature('N', 1005, 35.0012, 135.0, 'chemist', 'テストドラッグ'),
+  feature('N', 1003, 35.003, 135.0, 'supermarket', '業務スーパー'),
+];
+const PHOTON_SMALL = [
+  feature('N', 1007, 35.00027, 135.0, 'convenience', 'ローソン'), // イオンより近いが、コンビニなので後ろ
+  feature('N', 1002, 35.0001, 135.0006, 'convenience', 'セブン-イレブン'),
+];
+// Nominatim の lookup の応答（ローソンは入っていない → Photon の名前と町名のまま）
+const nomi = (osmType, osmId, lat, lon, type, name, branch, brandJa) => ({
+  osm_type: osmType, osm_id: osmId, lat: String(lat), lon: String(lon), category: 'shop', type, name,
+  extratags: { branch, ...(brandJa ? { 'brand:ja': brandJa } : {}) }, namedetails: { name, 'name:ja': name },
+});
+const LOOKUP = [
+  nomi('way', 1001, 35.0004, 135.0, 'supermarket', 'イオン', 'テスト店', 'イオン'),
+  nomi('node', 1002, 35.0001, 135.0006, 'convenience', 'セブン-イレブン', 'テスト一丁目店', 'セブン-イレブン'),
+  nomi('node', 1003, 35.003, 135.0, 'supermarket', '業務スーパー', 'テスト店', '業務スーパー'),
+  nomi('node', 1005, 35.0012, 135.0, 'chemist', 'テストドラッグ', '駅前店', 'テストドラッグ'),
+];
+// 予備（Photon につながらないとき）: Overpass と Nominatim の種類ごとの検索
 const OVERPASS_FIXTURE = {
   version: 0.6,
   elements: [
@@ -27,63 +55,78 @@ const OVERPASS_FIXTURE = {
     { type: 'node', id: 1004, lat: 35.0002, lon: 135.0, tags: { shop: 'convenience' } },
   ],
 };
-// Nominatim（種類ごとの検索）の応答。イオン・セブン・業務スーパーは Overpass と同じお店（同じ ID）、
-// ドラッグストアは Nominatim だけにある
-const nomi = (osmType, osmId, lat, lon, type, name, branch, brandJa) => ({
-  osm_type: osmType, osm_id: osmId, lat: String(lat), lon: String(lon), category: 'shop', type, name,
-  extratags: { branch, ...(brandJa ? { 'brand:ja': brandJa } : {}) }, namedetails: { name, 'name:ja': name },
-});
 const NOMINATIM_FIXTURE = {
-  supermarket: [nomi('way', 1001, 35.0004, 135.0, 'supermarket', 'イオン', 'テスト店', 'イオン'), nomi('node', 1003, 35.003, 135.0, 'supermarket', '業務スーパー', 'テスト店', '業務スーパー')],
-  'convenience store': [nomi('node', 1002, 35.0001, 135.0006, 'convenience', 'セブン-イレブン', 'テスト一丁目店', 'セブン-イレブン')],
-  chemist: [nomi('node', 1005, 35.0012, 135.0, 'chemist', 'テストドラッグ', '駅前店', 'テストドラッグ')],
+  supermarket: [LOOKUP[0], LOOKUP[2]],
+  'convenience store': [LOOKUP[1]],
+  chemist: [LOOKUP[3]],
 };
 
 const browser = await chromium.launch();
 const errors = [];
-let overpassCalls = 0; // 結果を返した問い合わせの数
-const hostCalls = {}; // サーバーごとの問い合わせ数
-let busyHosts = new Set(['overpass.private.coffee']); // 最初の1回は「混んでいる（429）」と返す
-let overpassDown = false; // true のあいだ、Overpass のサーバーはすべて 503
-let nominatimCalls = 0;
+const calls = { photon: 0, lookup: 0, search: 0, overpass: 0 }; // 結果を返した問い合わせの数
+const hostCalls = {}; // Overpass のサーバーごとの問い合わせ数
+const down = { photon: false, lookup: false, nominatim: false, overpass: false }; // true のあいだ 503
+let busyHosts = new Set(); // ここに入れた Overpass のサーバーは、1回だけ「混んでいる（429）」と返す
 
-async function newPage({ grant }) {
+async function newPage({ grant, geolocation = HERE }) {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
     isMobile: true,
     hasTouch: true,
     locale: 'ja-JP',
-    geolocation: HERE,
+    geolocation,
     permissions: grant ? ['geolocation'] : [],
+  });
+  const cors = { 'Access-Control-Allow-Origin': '*' };
+  const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
+  const unavailable = (route) => route.fulfill({ status: 503, contentType: 'text/plain', headers: cors, body: 'Service Unavailable' });
+
+  await context.route('https://photon.komoot.io/**', async (route) => {
+    if (down.photon) return unavailable(route);
+    const url = new URL(route.request().url());
+    assert.equal(url.pathname, '/reverse');
+    assert.equal(url.searchParams.get('lat'), '35.000000');
+    assert.equal(url.searchParams.get('lon'), '135.000000');
+    assert.equal(url.searchParams.get('lang'), 'default');
+    const tags = url.searchParams.getAll('osm_tag');
+    calls.photon += 1;
+    if (tags.includes('shop:supermarket')) {
+      assert.equal(url.searchParams.get('radius'), '3');
+      return json(route, { type: 'FeatureCollection', features: PHOTON_MAIN });
+    }
+    assert.ok(tags.includes('shop:convenience'));
+    assert.equal(url.searchParams.get('radius'), '1');
+    return json(route, { type: 'FeatureCollection', features: PHOTON_SMALL });
+  });
+  await context.route('https://nominatim.openstreetmap.org/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/lookup') {
+      if (down.lookup || down.nominatim) return unavailable(route);
+      calls.lookup += 1;
+      const ids = url.searchParams.get('osm_ids').split(',');
+      return json(route, LOOKUP.filter((x) => ids.includes(`${x.osm_type[0].toUpperCase()}${x.osm_id}`)));
+    }
+    if (down.nominatim) return unavailable(route);
+    calls.search += 1;
+    assert.equal(url.searchParams.get('bounded'), '1');
+    assert.equal(url.searchParams.get('format'), 'jsonv2');
+    const [west, north, east, south] = url.searchParams.get('viewbox').split(',').map(Number);
+    assert.ok(west < 135 && east > 135 && south < 35 && north > 35, 'viewbox は現在地を囲む');
+    return json(route, NOMINATIM_FIXTURE[url.searchParams.get('q')] || []);
   });
   const OVERPASS_HOSTS = /^(overpass\.private\.coffee|overpass-api\.de|maps\.mail\.ru)$/;
   await context.route((url) => OVERPASS_HOSTS.test(url.hostname), async (route) => {
     const host = new URL(route.request().url()).hostname;
     hostCalls[host] = (hostCalls[host] || 0) + 1;
-    const cors = { 'Access-Control-Allow-Origin': '*' };
-    if (overpassDown) {
-      await route.fulfill({ status: 503, contentType: 'text/plain', headers: cors, body: 'Service Unavailable' });
-      return;
-    }
+    if (down.overpass) return unavailable(route);
     if (busyHosts.has(host)) {
       busyHosts.delete(host);
-      await route.fulfill({ status: 429, contentType: 'text/plain', headers: cors, body: 'Too Many Requests' });
-      return;
+      return route.fulfill({ status: 429, contentType: 'text/plain', headers: cors, body: 'Too Many Requests' });
     }
-    overpassCalls += 1;
-    assert.match(decodeURIComponent(route.request().postData() || ''), /around:500,35\.000000,135\.000000/);
-    await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(OVERPASS_FIXTURE) });
-  });
-  await context.route('https://nominatim.openstreetmap.org/**', async (route) => {
-    nominatimCalls += 1;
-    const url = new URL(route.request().url());
-    assert.equal(url.searchParams.get('bounded'), '1');
-    assert.equal(url.searchParams.get('format'), 'jsonv2');
-    const [west, north, east, south] = url.searchParams.get('viewbox').split(',').map(Number);
-    assert.ok(west < 135 && east > 135 && south < 35 && north > 35, 'viewbox は現在地を囲む');
-    const body = NOMINATIM_FIXTURE[url.searchParams.get('q')] || [];
-    await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
+    calls.overpass += 1;
+    assert.match(decodeURIComponent(route.request().postData() || ''), /around:1000,35\.000000,135\.000000/);
+    return json(route, OVERPASS_FIXTURE);
   });
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
@@ -99,15 +142,16 @@ let shotNo = 0;
 // ---------------- 位置情報を許可している場合 ----------------
 const { context, page } = await newPage({ grant: true });
 const text = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ');
-const shot = async (name) => {
+const shot = async (name, p = page) => {
   shotNo += 1;
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `${String(shotNo).padStart(2, '0')}-${name}.png`), fullPage: true });
+  await p.evaluate(() => window.scrollTo(0, 0));
+  await p.waitForTimeout(200);
+  await p.screenshot({ path: join(SHOTS, `${String(shotNo).padStart(2, '0')}-${name}.png`), fullPage: true });
 };
 const storesInStorage = () => page.evaluate(() => JSON.parse(localStorage.getItem('ph.v1.stores') || '[]'));
 // 周辺のお店の検索が終わるまで待つ（見つかった分から先に出るので）
-const searchDone = () => page.waitForFunction(() => document.querySelector('.osm-row') && !document.querySelector('.loc-line.is-busy'));
+const searchDone = (p = page) => p.waitForFunction(() => document.querySelector('.osm-row') && !document.querySelector('.loc-line.is-busy, .osm-busy'));
+const osmTexts = async (p = page) => (await p.locator('.osm-row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
 
 await page.goto(BASE);
 await page.waitForSelector('.view');
@@ -119,14 +163,17 @@ await page.click('[data-act="new-product"]');
 await page.click('[data-new-cat="卵・乳製品"]');
 await searchDone();
 assert.match(await text('.loc-line'), /現在地の近く（誤差 ±20m）/);
-const osmRows = await page.locator('.osm-row').allInnerTexts();
-assert.equal(osmRows.length, 4, 'Overpass と Nominatim の結果をまとめる（同じお店は1つ）');
-assert.match(osmRows[0], /イオン テスト店[\s\S]*スーパー[\s\S]*40m/);
-assert.match(osmRows[1], /セブン-イレブン テスト一丁目店[\s\S]*60m/);
-assert.match(osmRows[2], /テストドラッグ 駅前店[\s\S]*ドラッグストア[\s\S]*130m/);
-assert.match(osmRows[3], /業務スーパー テスト店[\s\S]*330m/);
-assert.equal(nominatimCalls, 3, 'スーパー・コンビニ・ドラッグストアを1回ずつ');
+assert.equal(await page.locator('.loc-line.is-warn').count(), 0, '誤差が小さいときは注意を出さない');
+let osmRows = await osmTexts();
+assert.equal(osmRows.length, 5, 'スーパーなど＋コンビニ（同じお店は1つ）');
+assert.match(osmRows[0], /^イオン テスト店 スーパー 40m$/, 'lookup で支店名つきに');
+assert.match(osmRows[1], /^ローソン コンビニ ・ テスト町 30m$/, 'lookup にないお店は Photon の名前＋町名。イオンより近いがコンビニなので後ろ');
+assert.match(osmRows[2], /^セブン-イレブン テスト一丁目店 コンビニ 60m$/);
+assert.match(osmRows[3], /^テストドラッグ 駅前店 ドラッグストア 130m$/);
+assert.match(osmRows[4], /^業務スーパー テスト店 スーパー 330m$/);
+assert.deepEqual(calls, { photon: 2, lookup: 1, search: 0, overpass: 0 }, 'Photon 2回（スーパーなど・コンビニなど）＋ lookup 1回だけ');
 assert.match(await text('[data-ref="store"]'), /© OpenStreetMap contributors/);
+assert.doesNotMatch(await text('[data-ref="store"]'), /混んで/);
 await shot('record-osm-list');
 await page.click('.osm-row >> text=イオン テスト店');
 assert.match(await text('[data-ref="store"]'), /イオン テスト店 新しいお店として登録します ・ ここから40m/);
@@ -135,9 +182,6 @@ await page.fill('[data-ref="amount"]', '1');
 await page.selectOption('[data-ref="unit"]', 'L');
 await page.click('form [type="submit"]');
 await page.waitForSelector('.view .list a.row');
-assert.equal(overpassCalls, 1);
-// 1つ目のサーバーが混んでいた（429）ので、2つ目のサーバーが答えた
-assert.deepEqual(hostCalls, { 'overpass.private.coffee': 1, 'overpass-api.de': 1 });
 let stores = await storesInStorage();
 const aeon = stores.find((s) => s.name === 'イオン テスト店');
 assert.ok(aeon, 'イオン テスト店が登録されている');
@@ -145,6 +189,7 @@ assert.equal(aeon.lat, 35.0004);
 assert.equal(aeon.lng, 135);
 assert.equal(aeon.osmId, 'way/1001');
 assert.equal(aeon.chain, 'イオン');
+assert.equal(aeon.area, undefined, '町名などの表示用の値は保存しない');
 
 step('ホーム: 「近くにいます」バナー');
 await page.waitForSelector('.here-banner');
@@ -161,10 +206,9 @@ step('記録: お店を変える → 近くの登録済み＋まだ登録して�
 await page.click('[data-act="change-store"]');
 await page.waitForSelector('.osm-row');
 assert.match(await text('[data-pick-store]'), /イオン テスト店\s*40m/);
-const rows2 = await page.locator('.osm-row').allInnerTexts();
-assert.equal(rows2.length, 3, '登録済みのイオンは候補から消える');
-assert.equal(nominatimCalls, 3, '同じ場所ではキャッシュを使う（Nominatim も）');
-assert.equal(overpassCalls, 1, '同じ場所ではキャッシュを使う');
+const rows2 = await osmTexts();
+assert.equal(rows2.length, 4, '登録済みのイオンは候補から消える');
+assert.deepEqual(calls, { photon: 2, lookup: 1, search: 0, overpass: 0 }, '同じ場所ではキャッシュを使う');
 assert.match(await text('.osm-credit'), /今日探した結果/);
 
 step('アプリを開き直しても、前に探した結果を使う（問い合わせない）');
@@ -173,27 +217,45 @@ await page.waitForSelector('.view');
 await page.click('#tabbar [data-tab="record"]');
 await page.click('[data-act="change-store"]');
 await page.waitForSelector('.osm-row');
-assert.equal(overpassCalls, 1);
-step('「探し直す」で問い合わせ直す（さっき答えたサーバーから）');
+assert.equal(calls.photon, 2);
+step('「探し直す」で問い合わせ直す');
+await page.click('[data-act="search-osm-force"]');
+await searchDone();
+assert.equal(await page.locator('.osm-row').count(), 4);
+assert.doesNotMatch(await text('.osm-credit'), /探した結果/);
+assert.deepEqual(calls, { photon: 4, lookup: 2, search: 0, overpass: 0 });
+
+step('lookup だけつながらなくても、Photon の名前と町名で出る');
+down.lookup = true;
+await page.click('[data-act="search-osm-force"]');
+await searchDone();
+osmRows = await osmTexts();
+assert.equal(osmRows.length, 4);
+assert.match(osmRows.join('\n'), /^セブン-イレブン コンビニ ・ テスト町 60m$/m);
+assert.equal(calls.photon, 6);
+down.lookup = false;
+
+step('Photon につながらないときは、Nominatim と Overpass で探す（1つ目のサーバーが混んでいれば次へ）');
+down.photon = true;
+busyHosts = new Set(['overpass-api.de']);
+await page.click('[data-act="search-osm-force"]');
+await searchDone();
+const rowsDown = await osmTexts();
+assert.equal(rowsDown.length, 3, 'Overpass と Nominatim の結果をまとめる（同じお店は1つ・登録済みは除く）');
+assert.match(rowsDown.join('\n'), /テストドラッグ 駅前店/);
+assert.equal(await page.locator('[data-ref="store"] .loc-line.is-error').count(), 0, 'エラーは出ない');
+assert.equal(calls.search, 3, 'スーパー・コンビニ・ドラッグストアを1回ずつ');
+assert.equal(calls.overpass, 1);
+assert.deepEqual(hostCalls, { 'overpass-api.de': 1, 'maps.mail.ru': 1 }, '混んでいた（429）ので次のサーバーが答えた');
+
+step('どこにもつながらないときは、前に探した結果を出す');
+down.nominatim = true;
+down.overpass = true;
 await page.click('[data-act="search-osm-force"]');
 await searchDone();
 assert.equal(await page.locator('.osm-row').count(), 3);
-assert.doesNotMatch(await text('.osm-credit'), /探した結果/);
-assert.equal(overpassCalls, 2);
-assert.equal(hostCalls['overpass-api.de'], 2);
-assert.equal(hostCalls['overpass.private.coffee'], 1);
-assert.equal(nominatimCalls, 6);
-
-step('Overpass のサーバーが全部止まっていても、Nominatim で見つかる');
-overpassDown = true;
-await page.click('[data-act="search-osm-force"]');
-await searchDone();
-const rowsDown = await page.locator('.osm-row').allInnerTexts();
-assert.equal(rowsDown.length, 3);
-assert.match(rowsDown.join('\n'), /テストドラッグ 駅前店/);
-assert.equal(await page.locator('[data-ref="store"] .loc-line.is-error').count(), 0, 'エラーは出ない');
-assert.equal(nominatimCalls, 9);
-overpassDown = false;
+assert.match(await text('[data-ref="store"]'), /いまはつながらないので、前に探した結果を出しています/);
+Object.assign(down, { photon: false, nominatim: false, overpass: false });
 await shot('record-overpass-down');
 await page.click('.osm-row >> text=業務スーパー テスト店');
 await page.fill('[data-ref="productQuery"]', '牛乳');
@@ -269,7 +331,7 @@ stores = await storesInStorage();
 assert.equal(stores.find((s) => s.name === 'テスト商店').lat, 35);
 
 step('設定: 地図データ検索をオフにすると問い合わせない');
-const callsBefore = overpassCalls;
+const callsBefore = JSON.stringify(calls);
 await page.click('#tabbar [data-tab="settings"]');
 await page.click('label[for="st-osm"]');
 await page.waitForFunction(() => JSON.parse(localStorage.getItem('ph.v1.settings')).onlineStoreSearch === false);
@@ -279,7 +341,7 @@ await page.click('[data-act="change-store"]');
 await page.waitForSelector('.loc-line');
 await page.waitForTimeout(300);
 assert.equal(await page.locator('.osm-row, [data-act="search-osm"]').count(), 0);
-assert.equal(overpassCalls, callsBefore);
+assert.equal(JSON.stringify(calls), callsBefore);
 await page.click('[data-act="cancel"]');
 
 step('設定: 位置情報をオフにすると現在地の表示も出ない');
@@ -304,11 +366,24 @@ await b.page.waitForSelector('.loc-line.is-error');
 assert.match(await b.page.locator('.loc-line.is-error').innerText(), /位置情報が許可されていません/);
 await b.context.close();
 
+// ---------------- 位置がおおまかにしかわからない場合 ----------------
+step('誤差が大きい（「正確な位置情報」がオフなど）ときは、そう伝える');
+const r = await newPage({ grant: true, geolocation: { latitude: 35.0, longitude: 135.0, accuracy: 3200 } });
+await r.page.goto(BASE);
+await r.page.waitForSelector('.view');
+await r.page.click('#tabbar [data-tab="record"]');
+await r.page.waitForSelector('.loc-line.is-warn');
+assert.match((await r.page.locator('.loc-line').first().innerText()).replace(/\s+/g, ' '), /誤差 ±3\.2km/);
+assert.match(await r.page.locator('.loc-line.is-warn').innerText(), /正確な位置情報/);
+await searchDone(r.page);
+await shot('record-rough-location', r.page);
+await r.context.close();
+
 await browser.close();
-// 許可なしの位置情報エラーと、わざと返した 429 をブラウザが出すログは想定どおり
+// 許可なしの位置情報エラーと、わざと返した 429・503 をブラウザが出すログは想定どおり
 const unexpected = errors.filter((e) => !/User denied Geolocation/i.test(e) && !/status of (429|503) /.test(e));
 if (unexpected.length) {
   console.error('エラーが出ました:\n' + unexpected.join('\n'));
   process.exit(1);
 }
-console.log(`\nOK（Overpass への問い合わせ ${overpassCalls}回・Nominatim ${nominatimCalls}回、スクリーンショット: ${SHOTS}）`);
+console.log(`\nOK（Photon ${calls.photon}回・lookup ${calls.lookup}回・Nominatim の検索 ${calls.search}回・Overpass ${calls.overpass}回、スクリーンショット: ${SHOTS}）`);

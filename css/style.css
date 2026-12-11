@@ -153,7 +153,8 @@ body.no-tabbar #tabbar {
   padding-top: calc(var(--safe-top) + 48px); /* 固定した上のバーのぶん */
 }
 
-.view > .page {
+/* 画面を開いたときだけ（データが変わって描き直すときは動かさない。js/app.js の renderInto） */
+.view.is-entering > .page {
   animation: view-in 0.18s ease-out;
 }
 
@@ -181,7 +182,7 @@ body.no-tabbar #tabbar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .view > .page,
+  .view.is-entering > .page,
   .view.slide-from-right > .page,
   .view.slide-from-left > .page {
     animation: none;
@@ -1578,11 +1579,18 @@ body.no-tabbar #toast-root {
   color: var(--danger);
 }
 
-.loc-sub {
-  font-size: 12px;
+.loc-line.is-warn {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
-.loc-line.is-busy {
+.loc-line.is-busy,
+.osm-busy {
   animation: pulse 1.4s ease-in-out infinite;
 }
 

@@ -66,9 +66,20 @@ function updateChrome(def) {
   }
 }
 
-function renderInto(def, params, query) {
+const ENTER_MS = 400; // 入ってくるアニメーション（0.18〜0.24秒）が終わるまで
+let enterTimer = 0;
+
+// enter: 画面を開いたときだけ、ふわっと（スワイプならその向きから）出す。
+// データが変わって描き直すとき・画面の中で描き直すときは動かさない（数を変えるたびに画面全体が揺れないように）
+function renderInto(def, params, query, { enter = false } = {}) {
   const el = document.createElement('div');
-  el.className = slideFrom ? `view slide-from-${slideFrom}` : 'view';
+  el.className = 'view';
+  clearTimeout(enterTimer);
+  if (enter) {
+    const cls = slideFrom ? `slide-from-${slideFrom}` : 'is-entering';
+    el.classList.add(cls);
+    enterTimer = setTimeout(() => el.classList.remove(cls), ENTER_MS);
+  }
   slideFrom = null;
   viewRoot.replaceChildren(el);
   let cleanup = null;
@@ -86,18 +97,107 @@ function show({ path, query, scrollY }) {
   const m = match(path);
   const def = m?.def || null;
   updateChrome(def);
-  const cleanup = renderInto(def, m?.params || {}, query);
+  const cleanup = renderInto(def, m?.params || {}, query, { enter: true });
   current = { def, params: m?.params || {}, query, path, cleanup };
   window.scrollTo(0, scrollY || 0);
 }
 
-// データが変わったら、一覧や詳細の画面は描き直す（入力フォームはそのまま）
+// 描き直す前にフォーカスしていた部品を覚える（data-* などが同じ部品に戻すため）
+// select は戻さない（iPhone では、フォーカスすると選ぶ画面がまた開いてしまうことがある）
+function focusSnapshot(root) {
+  const a = document.activeElement;
+  if (!a || a === document.body || !root.contains(a) || a.tagName === 'SELECT') return null;
+  const attrs = [...a.attributes].filter((x) => x.name.startsWith('data-') || x.name === 'id' || x.name === 'name');
+  if (!attrs.length) return null;
+  const selector = a.tagName.toLowerCase() + attrs.map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join('');
+  let range = null;
+  try {
+    if (typeof a.selectionStart === 'number') range = [a.selectionStart, a.selectionEnd];
+  } catch {
+    range = null; // 選択範囲を持たない input（checkbox など）
+  }
+  return { selector, range };
+}
+
+function restoreFocus(root, snap) {
+  if (!snap) return;
+  const now = document.activeElement;
+  if (now && now !== document.body && root.contains(now)) return; // 画面のほうで戻している
+  const el = root.querySelector(snap.selector);
+  if (!el || el.disabled) return;
+  el.focus({ preventScroll: true });
+  if (snap.range && typeof el.setSelectionRange === 'function') {
+    try {
+      el.setSelectionRange(snap.range[0], snap.range[1]);
+    } catch {
+      /* なにもしない */
+    }
+  }
+}
+
+// ---- 描き直しても、見ている行が動かないように ----
+// 行には data-key（画面の中で一意）を付けておく。押した行が残っていればその行、
+// なければ見えている行を上から順に探して、描き直す前と同じ高さに戻す
+// （上に「少なくなっています」が出た・行が上のまとまりに移った、などでずれないように）
+const ANCHOR_SELECTOR = '[data-key]';
+let touched = null; // { selector, at } 最後に押した・変えた行
+
+function keySelector(el) {
+  const row = el?.closest?.(ANCHOR_SELECTOR);
+  if (row) return `[data-key="${CSS.escape(row.dataset.key)}"]`;
+  const ref = el?.closest?.('[data-ref]');
+  return ref ? `[data-ref="${CSS.escape(ref.dataset.ref)}"]` : null;
+}
+
+function rememberTouched(e) {
+  const selector = keySelector(e.target);
+  touched = selector ? { selector, at: Date.now() } : null;
+}
+
+function anchorSnapshot(root) {
+  const out = [];
+  const bar = root.querySelector('.appbar');
+  const top = bar ? bar.getBoundingClientRect().bottom : 0;
+  const bottom = window.innerHeight;
+  const add = (selector, el) => {
+    const r = el.getBoundingClientRect();
+    if (r.bottom > top && r.top < bottom && r.height > 0) out.push({ selector, top: r.top });
+  };
+  if (touched && Date.now() - touched.at < 2000) {
+    const el = root.querySelector(touched.selector);
+    if (el) add(touched.selector, el);
+  }
+  for (const el of root.querySelectorAll(ANCHOR_SELECTOR)) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= top) continue;
+    if (r.top >= bottom || out.length >= 12) break;
+    add(`[data-key="${CSS.escape(el.dataset.key)}"]`, el);
+  }
+  return out;
+}
+
+function restoreAnchor(root, anchors) {
+  for (const a of anchors) {
+    const el = root.querySelector(a.selector);
+    if (!el) continue;
+    const dy = el.getBoundingClientRect().top - a.top;
+    if (Math.abs(dy) >= 1) window.scrollBy(0, dy);
+    return;
+  }
+}
+
+// データが変わったら、一覧や詳細の画面は描き直す（入力フォームはそのまま）。
+// 見ている位置とフォーカスはそのまま、アニメーションもなし
 function rerender() {
   if (!current?.def?.view.live) return;
   const y = window.scrollY;
+  const anchors = anchorSnapshot(viewRoot);
+  const focus = focusSnapshot(viewRoot);
   current.cleanup?.();
   current.cleanup = renderInto(current.def, current.params, current.query);
   window.scrollTo(0, y);
+  restoreAnchor(viewRoot, anchors);
+  restoreFocus(viewRoot, focus);
 }
 
 // スワイプの行き先: 上の順番の隣、詳しい画面なら右スワイプで「戻る」
@@ -173,6 +273,7 @@ function setupServiceWorker() {
 function main() {
   state.init();
   state.subscribe(rerender);
+  for (const type of ['click', 'change']) viewRoot.addEventListener(type, rememberTouched, { capture: true, passive: true });
   setupGlobalActions();
   setupSwipeNavigation();
   router.start(show);

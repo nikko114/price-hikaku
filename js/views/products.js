@@ -14,7 +14,9 @@ import { isStockShown, isLow, stockOf, stockUnitOf, fmtStock } from '../stock.js
 import { productComparator } from '../sorting.js';
 
 // 画面を作り直しても検索条件は残す（並び順は設定に保存して、リスト・在庫と共通）
-const ui = { query: '', category: '' };
+// here: 最後にわかった「近くにいるお店」（描き直すときに、待たずにすぐ出す。2分たったら使わない）
+const ui = { query: '', category: '', here: null };
+const HERE_KEEP_MS = 2 * 60 * 1000;
 
 function installHint() {
   const m = state.meta();
@@ -62,7 +64,7 @@ function stockBadge(p) {
 function rowHtml(sum, mode, today) {
   const p = sum.product;
   const best = sum.best;
-  return html`<li><a class="row" href="#/products/${p.id}">
+  return html`<li data-key="product:${p.id}"><a class="row" href="#/products/${p.id}">
     ${thumb(p)}
     <span class="row-main">
       <span class="row-title">${p.name}</span>
@@ -92,24 +94,37 @@ function renderList(listEl, summaries) {
 }
 
 // 「📍 〇〇店の近くにいます」（位置情報が許可済みのときだけ。勝手に許可は聞かない）
-async function showHereBanner(el) {
-  if (!state.stores().some(geo.hasLocation) || !(await canAutoLocate())) return;
-  let pos;
-  try {
-    pos = await geo.getPosition({ maxAgeMs: 2 * 60 * 1000 });
-  } catch {
-    return;
-  }
-  const store = geo.autoPick(geo.nearbyStores(state.stores(), pos, 300), pos, { maxDistance: 150, maxAccuracy: 150 });
-  const box = el.querySelector('[data-ref="here"]');
-  if (!store || !box || !el.isConnected) return;
-  mount(box, html`<div class="here-banner">
+function hereBannerHtml(store) {
+  if (!store) return '';
+  return html`<div class="here-banner">
     <p class="here-text">📍 <strong>${store.name}</strong> の近くにいます</p>
     <div class="here-actions">
       <a class="btn is-small is-primary" href="#/record?store=${store.id}">${icons.plus}<span>ここで記録</span></a>
       <a class="btn is-small" href="#/stores/${store.id}">このお店で安いもの</a>
     </div>
-  </div>`);
+  </div>`;
+}
+
+function rememberedHere() {
+  if (!ui.here || Date.now() - ui.here.at > HERE_KEEP_MS) return null;
+  return state.store(ui.here.id);
+}
+
+// 現在地を確かめて、変わったときだけ差し替える（同じなら何もしない＝画面が動かない）
+async function updateHereBanner(el) {
+  const shown = rememberedHere();
+  if (!state.stores().some(geo.hasLocation) || !(await canAutoLocate())) return;
+  let pos;
+  try {
+    pos = await geo.getPosition({ maxAgeMs: HERE_KEEP_MS });
+  } catch {
+    return;
+  }
+  const store = geo.autoPick(geo.nearbyStores(state.stores(), pos, 300), pos, { maxDistance: 150, maxAccuracy: 150 });
+  ui.here = store ? { id: store.id, at: Date.now() } : null;
+  const box = el.querySelector('[data-ref="here"]');
+  if (!box || !el.isConnected || (store?.id || null) === (shown?.id || null)) return;
+  mount(box, hereBannerHtml(store));
 }
 
 export default {
@@ -128,7 +143,7 @@ export default {
     mount(el, html`
       ${appBar({ title: '商品', center: productsTabs('products'), right: html`<a class="appbar-btn" href="#/products/new" aria-label="商品を追加">${icons.plus}</a>` })}
       <div class="page">
-        <div data-ref="here"></div>
+        <div data-ref="here">${hereBannerHtml(rememberedHere())}</div>
         ${savingsTile()}
         ${installHint()}
         ${backupHint()}
@@ -158,7 +173,7 @@ export default {
 
     const listEl = el.querySelector('[data-ref="list"]');
     if (listEl) renderList(listEl, summaries);
-    showHereBanner(el);
+    updateHereBanner(el);
 
     el.addEventListener('input', (e) => {
       if (e.target.dataset.ref === 'q') {

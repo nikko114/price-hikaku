@@ -18,6 +18,11 @@
 >   - 買い物リストは全部の商品を並べ、＋で買う数を入れたものが上の「買うもの」へ
 >   - 家の在庫は全部の商品を並び替えどおりに（0 も）。「編集」で一覧に出さない商品を選べる
 >   - 商品の並び順を設定に保存して、商品・リスト・在庫で共通に
+> - ✅ 改善（v0.6.1）:
+>   - 数を変える・設定を切り替えるたびに画面全体が揺れないように（入ってくるアニメーションは画面を開いたときだけ。
+>     押した行は、上に知らせが出たり行が移ったりしても同じ高さのまま。写真は描き直してもすぐ出す）
+>   - 周辺のお店の検索を作り直し（5.2）。Overpass の公開サーバーが壊れていたり（HTML のエラーを 200 で返す）、
+>     日本から10秒以上かかったりして、ほぼ毎回「混んでいる」が出ていた → Photon を主に使い、範囲も 500m → 3km に
 > - ⏳ 次: Phase 5（余裕があれば: バーコード・値札/レシートの写真・CSV 書き出し）／ 15章の構想
 > - 決まったこと: 14章の案はすべて OK。グラフは外部ライブラリを使ってもよい
 
@@ -276,24 +281,32 @@ iPhone の「ホーム画面に追加」でアプリのように使う。デー�
 3. **周辺のお店（OpenStreetMap）** を表示 → タップで登録して選択
 4. 位置が取れないとき: 直近 2時間以内に記録したお店を初期選択（同じ店で続けて記録するケース）
 
-### 5.2 OpenStreetMap（Overpass API）での周辺検索
+### 5.2 OpenStreetMap のデータでの周辺検索（v0.6.1 で作り直し）
 
-- 半径 500m のお店を検索（スーパー、コンビニ、ドラッグストア、業務用、百貨店・モール、100円ショップ、ホームセンター、八百屋・肉屋・魚屋、酒屋 など）
-- 店名は `name` ＋ `branch` タグ（例: `イオン` ＋ `〇〇店` →「イオン 〇〇店」）、チェーン名は `brand` タグ
-- 登録済みのお店（OSM の ID が一致、または 50m 以内の同名店）は候補から外す
-- 公開サーバー3つ（private.coffee → overpass-api.de → VK Maps）に順番に問い合わせ、4秒返事がなければ次のサーバーにも聞く。
-  429（混雑）を返したサーバーは30秒使わない（利用ルール）。最後に答えたサーバーを次回は最初に使う
-- 結果は端末に保存して7日間使い回す（前に探した地点から150m以内）。つながらないときは60日前の結果まで使う
-- 同時に Nominatim（OSM の場所検索）でも「supermarket / convenience store / chemist」を1秒おきに検索（利用ルール: 1秒に1回まで）。
-  支店名・チェーン名は extratags / namedetails から取る。Overpass が全部だめでも、この3種類は見つかる
+- 探す種類: スーパー、ドラッグストア、業務用、百貨店・モール、100円ショップ、ホームセンター、八百屋・肉屋・魚屋（ここまでは半径 3km）、
+  コンビニ、酒屋、パン屋・菓子・惣菜 など（半径 1km）
+- 1) **Photon**（photon.komoot.io の `/reverse`。OSM のデータを近い順に返す。登録不要）に、上の2つを同時に問い合わせる
+  （`osm_tag=shop:supermarket` を種類の数だけ並べる。`lang=default` で現地の名前。`lang=ja` は 400 になる）
+- 2) Photon の結果には支店名がないので、**Nominatim の lookup**（OSM の ID から全部のタグ。1回50件まで）で
+  `name` ＋ `branch`（例: `成城石井` ＋ `東京駅一番街店`）にする。チェーン名は `brand:ja` →（branch があれば）`name` → `brand`。
+  lookup に失敗したら Photon の名前のまま（同じ名前のお店は町名で区別）
+- 3) Photon につながらないときだけ、Nominatim の種類ごとの検索（supermarket / convenience store / chemist を1秒おき）と
+  Overpass API（overpass-api.de → VK Maps → private.coffee。1つ20秒まで、6秒返事がなければ次にも聞く）で半径 1km を探す
+  - 2026-12 に試したとき: private.coffee・kumi は HTML のエラーページを 200 で返す、VK Maps は返事に14秒、overpass-api.de はつながらないことがある
+- 並べる順: 近い順。ただしコンビニ・専門店・モールは2倍遠いものとして扱う（値段を比べるスーパーやドラッグストアを先に）
+- 登録済みのお店（OSM の ID が一致、または同じ名前で 300m 以内）は候補から外す
+- 結果は端末に保存して7日間使い回す（前に探した地点から150m以内）。一部しか探せなかった結果（予備の検索・lookup の失敗）は
+  使い回さず、つながらないときの予備にだけ使う（60日前の結果まで）
+- 「混んでいる」は出さない（探している間は「探しています…」だけ）
+- 位置の誤差が 300m より大きいとき（iPhone の「正確な位置情報」がオフなど）は、その旨と設定の場所を出す
 - 画面に「© OpenStreetMap contributors」を表示（ライセンス表記）
 - 外に送るのは現在地の座標だけ。設定で OFF にできる
 
-クエリのイメージ:
+予備の Overpass のクエリのイメージ:
 
 ```
 [out:json][timeout:10];
-nwr["shop"~"^(supermarket|convenience|chemist|wholesale|department_store|mall|variety_store|doityourself|hardware|general|greengrocer|butcher|seafood|alcohol)$"](around:500,{緯度},{経度});
+nwr["shop"~"^(supermarket|convenience|chemist|wholesale|department_store|mall|variety_store|doityourself|hardware|general|greengrocer|butcher|seafood|alcohol|…)$"](around:1000,{緯度},{経度});
 out center 40;
 ```
 
@@ -449,7 +462,7 @@ price-hikaku/
 ```
 
 - 画面はテンプレートリテラル＋小さな DOM ヘルパーで描画。ユーザー入力や OSM の店名は必ずエスケープ（XSS 対策）
-- CSP（Content-Security-Policy）で読み込み先を自分自身と Overpass API だけに限定
+- CSP（Content-Security-Policy）で読み込み先を自分自身と地図データの検索サーバー（Photon・Nominatim・Overpass API）だけに限定
 - ID は時刻＋ランダムの短い文字列、日付は `YYYY-MM-DD`（端末のローカル時刻）
 - 入力フォーム（記録・商品・お店）は、iPhone のキーボードと相性のよい「ページ」として表示（下タブは隠す）
 

@@ -98,9 +98,15 @@ export async function imageUrl(id, variant = 'thumb') {
   return url;
 }
 
-// <img data-img="id" data-variant="thumb|full"> に写真を入れる
+// もう読み込んである写真の URL（なければ null）。描き直すときに、待たずに src を入れるため
+export function cachedImageUrl(id, variant = 'thumb') {
+  return (id && urlCache.get(`${id}:${variant}`)) || null;
+}
+
+// <img data-img="id" data-variant="thumb|full"> に写真を入れる（src が入っているものはそのまま）
 export function hydrate(root) {
   for (const img of root.querySelectorAll('img[data-img]')) {
+    if (img.getAttribute('src')) continue;
     const { img: id, variant } = img.dataset;
     imageUrl(id, variant || 'thumb').then((url) => {
       if (url) {

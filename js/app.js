@@ -2,7 +2,7 @@
 import * as state from './state.js';
 import * as router from './router.js';
 import * as images from './images.js';
-import { toast } from './ui.js';
+import { toast, isStandalone } from './ui.js';
 import ProductsView from './views/products.js';
 import ListView from './views/list.js';
 import StockView from './views/stock.js';
@@ -276,7 +276,8 @@ function main() {
   for (const type of ['click', 'change']) viewRoot.addEventListener(type, rememberTouched, { capture: true, passive: true });
   setupGlobalActions();
   setupSwipeNavigation();
-  router.start(show);
+  // ホーム画面のアプリでは、ブラウザの履歴を増やさない（iPhone の左端スワイプの「戻る」がアプリのスワイプとぶつからないように）
+  router.start(show, { memory: isStandalone() });
   setupServiceWorker();
   // どの商品にも使われていない写真を掃除（起動を邪魔しないよう少し後で）
   setTimeout(() => images.gcImages(), 3000);

@@ -45,7 +45,8 @@ export function setupSwipe(root, { targetFor, go }) {
   let swallow = null; // なぞったあとに来る click を無視する { el, until }
 
   const reduceMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  // ホーム画面のアプリには端の「戻る」操作がないので、端から始めてもよい
+  // ホーム画面のアプリはブラウザの履歴を増やさない（router の memory モード）ので、iPhone の左端スワイプの
+  // 「戻る」が起きない → 端から始めてもよい。ブラウザでは端の 20px は OS の「戻る・進む」にゆずる
   const edge = () => (isStandalone() ? 0 : 20);
 
   function place(el, x, fade) {

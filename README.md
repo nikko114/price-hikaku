@@ -26,6 +26,7 @@ node tests/e2e-chart.mjs      # グラフの画面テスト（数か月分のデ
 node tests/e2e-phase4.mjs     # 便利機能（買い物リストなど）の画面テスト
 node tests/e2e-stock-swipe.mjs # 家の在庫・横スワイプ（本当のタッチ入力でも確認）・固定した上のバーの画面テスト
 node tests/e2e-steady.mjs     # 数を変えたり設定を切り替えたりしても、画面が揺れない・押した行がずれないことの確認
+node tests/e2e-standalone.mjs # ホーム画面のアプリ: ブラウザの履歴を増やさず、アプリの中で「戻る」（iPhone の左端スワイプとぶつからない）
 node tools/make-icons.mjs     # アイコンの作り直し
 ```
 

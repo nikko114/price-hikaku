@@ -113,21 +113,48 @@ test('買い物リスト: 同じ商品は1つ。チェック → 消す → 元�
   assert.equal(state.listItems().filter((x) => x.productId === 'p1').length, 1);
 });
 
-test('在庫: 記録をはじめる・増減（0未満にはしない）・知らせる数・やめる', () => {
+test('在庫: まだ数えていなくても増減できる（0未満にはしない）・知らせる数・一覧に出さない', () => {
   assert.equal(state.product('p3').stock, undefined);
-  state.setStock('p3', 0);
-  assert.equal(state.product('p3').stock, 0);
-  assert.ok(state.product('p3').stockUpdatedAt);
   state.adjustStock('p3', 2);
+  assert.equal(state.product('p3').stock, 2, '数えていない商品は 0 から');
+  assert.ok(state.product('p3').stockUpdatedAt);
   state.adjustStock('p3', -5);
   assert.equal(state.product('p3').stock, 0, '0 より小さくならない');
   state.adjustStock('p3', 1.25);
   assert.equal(state.product('p3').stock, 1.3, '小数は1桁に丸める');
+  state.setStock('p3', 6);
+  assert.equal(state.product('p3').stock, 6);
+  assert.equal(state.setStock('p3', 'abc'), null, '数でなければ変えない');
+  assert.equal(state.product('p3').stock, 6);
   state.setStockMin('p3', 1);
   assert.equal(state.product('p3').stockMin, 1);
   state.setStockMin('p3', '');
   assert.equal(state.product('p3').stockMin, null);
-  state.setStock('p3', null);
-  assert.equal(state.product('p3').stock, null);
-  assert.equal(saved('products').find((p) => p.id === 'p3').stock, null);
+  state.setStockHidden('p3', true);
+  assert.equal(state.product('p3').stockHidden, true);
+  assert.equal(state.product('p3').stock, 6, '一覧に出さなくても数は残す');
+  state.setStockHidden('p3', false);
+  assert.equal(saved('products').find((p) => p.id === 'p3').stockHidden, false);
+});
+
+test('買い物リスト: 買う数（1〜99）。買ったものをもう一度入れると数を入れ直す', () => {
+  const a = state.addToList({ productId: 'p1' });
+  assert.equal(a.qty, 1);
+  state.setListQty(a.id, 3);
+  assert.equal(state.listItemOfProduct('p1').qty, 3);
+  assert.equal(saved('list')[0].qty, 3);
+  state.setListQty(a.id, 0);
+  assert.equal(state.listItemOfProduct('p1').qty, 1, '0 以下は 1（外すのは removeListItem）');
+  state.setListQty(a.id, 150);
+  assert.equal(state.listItemOfProduct('p1').qty, 99);
+  const before = mem.get('ph.v1.list');
+  state.setListQty(a.id, 99);
+  assert.equal(mem.get('ph.v1.list'), before, '同じ数なら保存し直さない');
+  assert.equal(state.addToList({ productId: 'p1', qty: 5 }).qty, 99, '入っている商品はそのまま');
+  state.toggleListItem(a.id);
+  const again = state.addToList({ productId: 'p1', qty: 2 });
+  assert.equal(again.id, a.id);
+  assert.equal(again.checked, false);
+  assert.equal(again.qty, 2);
+  assert.equal(state.addToList({ name: 'ティッシュ' }).qty, 1);
 });

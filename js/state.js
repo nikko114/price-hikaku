@@ -247,15 +247,12 @@ export function deleteRecord(id) {
 }
 
 // ---- 家の在庫 ----
-// value が null なら記録をやめる。0 より小さくはしない
+// 0 より小さくはしない（小数は1桁に丸める）
 export function setStock(productId, value) {
+  const v = Math.max(0, Math.round(Number(value) * 10) / 10);
+  if (!Number.isFinite(v)) return null;
   return batch((d) => {
-    d.products = d.products.map((p) => {
-      if (p.id !== productId) return p;
-      if (value == null) return stamp({ ...p, stock: null, stockMin: null, stockUpdatedAt: null }, false);
-      const v = Math.max(0, Math.round(Number(value) * 10) / 10);
-      return Number.isFinite(v) ? stamp({ ...p, stock: v, stockUpdatedAt: new Date().toISOString() }, false) : p;
-    });
+    d.products = d.products.map((p) => (p.id === productId ? stamp({ ...p, stock: v, stockUpdatedAt: new Date().toISOString() }, false) : p));
   });
 }
 
@@ -263,6 +260,13 @@ export function adjustStock(productId, delta) {
   const p = product(productId);
   if (!p) return null;
   return setStock(productId, (Number.isFinite(p.stock) ? p.stock : 0) + Number(delta));
+}
+
+// 在庫の一覧に出さない（hidden = true）／出す。数はそのまま残す
+export function setStockHidden(productId, hidden) {
+  return batch((d) => {
+    d.products = d.products.map((p) => (p.id === productId ? stamp({ ...p, stockHidden: !!hidden }, false) : p));
+  });
 }
 
 export function setStockMin(productId, min) {
@@ -274,21 +278,41 @@ export function setStockMin(productId, min) {
 }
 
 // ---- 買い物リスト ----
+// 項目: { id, productId|null, name, qty（買う数）, checked, checkedAt }
+export const MAX_LIST_QTY = 99;
+const clampQty = (n) => Math.min(MAX_LIST_QTY, Math.max(1, Math.round(Number(n)) || 1));
+
 // 商品（productId）か、まだ登録していないもののメモ（name）を入れる。同じ商品は1つだけ
-export function addToList({ productId = null, name = '' }) {
+// （買ったものをもう一度入れると、チェックを外して数を入れ直す）
+export function addToList({ productId = null, name = '', qty = 1 }) {
   return batch((d) => {
     if (productId) {
       const existing = d.list.find((x) => x.productId === productId);
       if (existing) {
-        if (existing.checked) d.list = d.list.map((x) => (x === existing ? stamp({ ...x, checked: false, checkedAt: null }, false) : x));
-        return existing;
+        if (!existing.checked) return existing;
+        let updated = existing;
+        d.list = d.list.map((x) => (x === existing ? (updated = stamp({ ...x, checked: false, checkedAt: null, qty: clampQty(qty) }, false)) : x));
+        return updated;
       }
     }
-    const item = stamp({ id: uid(), productId, name: productId ? '' : name.trim(), checked: false, checkedAt: null }, true);
+    const item = stamp({ id: uid(), productId, name: productId ? '' : name.trim(), qty: clampQty(qty), checked: false, checkedAt: null }, true);
     d.list = [...d.list, item];
     return item;
   });
 }
+
+// 買う数を変える（1〜99。0 にしたいときは removeListItem を使う）
+export function setListQty(id, qty) {
+  const q = clampQty(qty);
+  const item = data.list.find((x) => x.id === id);
+  if (!item || item.qty === q) return item || null;
+  return batch((d) => {
+    let updated = null;
+    d.list = d.list.map((x) => (x.id === id ? (updated = stamp({ ...x, qty: q }, false)) : x));
+    return updated;
+  });
+}
+
 
 export function toggleListItem(id) {
   return batch((d) => {

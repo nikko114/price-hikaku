@@ -12,6 +12,12 @@
 > - ✅ Phase 4（便利機能）: 実装済み（v0.4.2）。買い物リスト・節約メーター・重複したお店の統合・カテゴリ編集
 >   （単価電卓・バックアップのリマインド・使用容量の表示は Phase 1 で実装済み）
 > - ✅ 追加（v0.5.0）: 家の在庫、横スワイプで画面を切り替え、上のバーを画面に固定（iPhone で上に引っぱったときに落ちてこないように）
+> - ✅ 改善（v0.6.0）:
+>   - 横スワイプの安定化（横になぞっている間は縦にスクロールしない・指にぴったりついてくる・離す直前の速さで判定・画面の下の空いたところからも・慣性スクロール中に触れても）
+>   - 「商品｜リスト｜在庫」の切り替えを上のバーの中へ（スワイプで一緒に動かない）
+>   - 買い物リストは全部の商品を並べ、＋で買う数を入れたものが上の「買うもの」へ
+>   - 家の在庫は全部の商品を並び替えどおりに（0 も）。「編集」で一覧に出さない商品を選べる
+>   - 商品の並び順を設定に保存して、商品・リスト・在庫で共通に
 > - ⏳ 次: Phase 5（余裕があれば: バーコード・値札/レシートの写真・CSV 書き出し）／ 15章の構想
 > - 決まったこと: 14章の案はすべて OK。グラフは外部ライブラリを使ってもよい
 
@@ -351,15 +357,27 @@ out center 40;
   bought: false, boughtCount: 0,   // 節約メーター用（Phase 4）
   createdAt, updatedAt }
 
+// 家の在庫（商品の項目に持つ。v0.5.0〜）
+{ stock: 3,              // 家にある数（まだ数えていなければ 0 とみなす）
+  stockMin: 2,           // これ以下で「少ない」（null なら知らせない）
+  stockHidden: false,    // true なら在庫の一覧に出さない（v0.6.0〜）
+  stockUpdatedAt }
+
+// 買い物リスト（ph.v1.list）
+{ id, productId,         // 登録していないものはメモ（productId: null, name: "ティッシュ"）
+  name: "", qty: 2,      // 買う数（v0.6.0〜。ない項目は 1）
+  checked: false, checkedAt: null, createdAt, updatedAt }
+
 // 設定
 { priceDisplay: "yenPerQty",       // yenPerQty | qtyPerYen
+  productSort: "recent",           // 商品の並び順 recent | name | created（商品・リスト・在庫で共通）
   autoSuggestStore: true, onlineStoreSearch: true, suggestRadius: 300,
   staleDays: 60, categories: [{ name: "肉", taxRate: 8 }, …],
   lastBackupAt: null }
 ```
 
 - 税込価格・総量・単価は保存せず、表示のたびに計算（計算ルールを直しても過去データがそのまま使える）
-- localStorage のキー: `ph.v1.products` / `ph.v1.stores` / `ph.v1.records` / `ph.v1.settings` / `ph.v1.meta`（スキーマのバージョン）
+- localStorage のキー: `ph.v1.products` / `ph.v1.stores` / `ph.v1.records` / `ph.v1.list` / `ph.v1.settings` / `ph.v1.meta`（スキーマのバージョン）
 - IndexedDB: DB `price-hikaku` → ストア `images`（`{ id, full: Blob, thumb: Blob, createdAt }`）
 
 ### 8.3 バックアップ

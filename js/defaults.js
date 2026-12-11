@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = {
   priceDisplay: 'yenPerQty', // 'yenPerQty' = 100gあたり◯円 ／ 'qtyPerYen' = 100円で◯g
   staleDays: 60, // これより前の記録は「古い」
   lastTaxMode: 'incl', // 前回の値段の入力方法（'incl' 税込 ／ 'excl' 税抜）
+  productSort: 'recent', // 商品の並び順（商品・買い物リスト・家の在庫で共通）
   categories: DEFAULT_CATEGORIES,
   // ↓ Phase 2（位置情報）で使う
   autoSuggestStore: true,

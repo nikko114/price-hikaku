@@ -18,6 +18,13 @@
   --on-accent: #ffffff;
   --appbar-bg: #15803d;
   --appbar-text: #ffffff;
+  --appbar-track: rgba(0, 0, 0, 0.2); /* 上のバーの切り替えの溝 */
+  --appbar-seg-on: #ffffff; /* 選んでいる切り替え */
+  --appbar-seg-on-text: #116632;
+  --appbar-badge: #ffffff;
+  --appbar-badge-text: #116632;
+  --appbar-badge-on: #15803d;
+  --appbar-badge-on-text: #ffffff;
   --danger: #d1242f;
   --danger-soft: #fdebec;
   --warn: #b54708;
@@ -52,6 +59,11 @@
     --accent-ink: #4ade80;
     --accent-soft: rgba(48, 209, 88, 0.16);
     --appbar-bg: #14532d;
+    --appbar-track: rgba(0, 0, 0, 0.3);
+    --appbar-seg-on: rgba(255, 255, 255, 0.24);
+    --appbar-seg-on-text: #ffffff;
+    --appbar-badge-on: #ffffff;
+    --appbar-badge-on-text: #14532d;
     --danger: #ff6961;
     --danger-soft: rgba(255, 69, 58, 0.18);
     --warn: #ffb340;
@@ -121,6 +133,9 @@ button {
 }
 
 #view {
+  /* 中身が短い画面でも、下の空いたところから横スワイプできるように画面いっぱいにする */
+  min-height: 100vh;
+  min-height: 100dvh;
   padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 28px);
 }
 
@@ -142,26 +157,34 @@ body.no-tabbar #tabbar {
   animation: view-in 0.18s ease-out;
 }
 
-/* 横スワイプで切り替えたときは、その向きから入ってくる */
+/* 横スワイプで切り替えたときは、その向きから入ってくる（前の中身は流しきってある） */
 .view.slide-from-right > .page {
-  animation: slide-from-right 0.22s ease-out;
+  animation: slide-from-right 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 
 .view.slide-from-left > .page {
-  animation: slide-from-left 0.22s ease-out;
+  animation: slide-from-left 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 
 @keyframes slide-from-right {
   from {
     opacity: 0;
-    transform: translateX(36%);
+    transform: translate3d(28%, 0, 0);
   }
 }
 
 @keyframes slide-from-left {
   from {
     opacity: 0;
-    transform: translateX(-36%);
+    transform: translate3d(-28%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view > .page,
+  .view.slide-from-right > .page,
+  .view.slide-from-left > .page {
+    animation: none;
   }
 }
 
@@ -233,6 +256,17 @@ body.no-tabbar #tabbar {
 
 .appbar.is-large .appbar-row {
   grid-template-columns: 1fr auto;
+}
+
+/* 題名の代わりに真ん中へ切り替えを置くとき（商品｜リスト｜在庫） */
+.appbar.has-center .appbar-row {
+  grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(44px, 1fr);
+}
+
+.appbar-center {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
 }
 
 .appbar.is-large .appbar-side:first-child {
@@ -476,7 +510,8 @@ button.row:active {
   text-align: right;
 }
 
-.toolbar + .list {
+.toolbar + .list,
+.stock-rows > .list {
   margin-top: 12px;
 }
 
@@ -970,6 +1005,11 @@ button.row:active {
 .icon-btn .icon {
   width: 18px;
   height: 18px;
+}
+
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .actions {
@@ -1939,34 +1979,66 @@ body.no-tabbar #toast-root {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 買い物リスト ---------- */
+/* ---------- 商品｜リスト｜在庫 の切り替え（上のバーの真ん中） ---------- */
 .seg-tabs {
   display: flex;
   gap: 2px;
-  margin-top: 14px;
+  width: 264px;
+  max-width: 100%;
   padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--fill);
+  border-radius: 10px;
+  background: var(--appbar-track);
 }
 
 .seg-tabs a {
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 36px;
+  gap: 4px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 6px;
   border-radius: 8px;
-  color: var(--text);
+  color: var(--appbar-text);
   font-size: 15px;
+  font-weight: 600;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .seg-tabs a[aria-current="page"] {
-  background: var(--seg-on);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
-  font-weight: 700;
+  background: var(--appbar-seg-on);
+  color: var(--appbar-seg-on-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  font-weight: 800;
 }
+
+.seg-tabs a:active {
+  opacity: 0.7;
+}
+
+.seg-tabs .count-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  background: var(--appbar-badge);
+  color: var(--appbar-badge-text);
+  font-size: 11px;
+}
+
+.seg-tabs a[aria-current="page"] .count-badge {
+  background: var(--appbar-badge-on);
+  color: var(--appbar-badge-on-text);
+}
+
+.seg-tabs .count-badge.is-warn,
+.seg-tabs a[aria-current="page"] .count-badge.is-warn {
+  background: #ffb340;
+  color: #3d1f00;
+}
+
+/* ---------- 買い物リスト ---------- */
 
 .count-badge {
   display: inline-grid;
@@ -2212,10 +2284,6 @@ body.no-tabbar #toast-root {
   color: var(--text-2);
 }
 
-.seg-tabs a {
-  white-space: nowrap;
-}
-
 .stock-row {
   display: flex;
   align-items: center;
@@ -2272,4 +2340,95 @@ body.no-tabbar #toast-root {
 
 .stock-count:active {
   background: var(--fill);
+}
+
+/* ---------- 買い物リスト: 買う数・ほかの商品 ---------- */
+.qty-stepper {
+  gap: 2px;
+  flex: none;
+}
+
+.qty-stepper .icon-btn {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.qty-stepper .icon-btn .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.qty-count {
+  min-width: 26px;
+  font-size: 18px;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.qty-tag {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.add-row .add-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.add-row .add-icon .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.6;
+}
+
+.add-row:active .add-icon {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.list-hint {
+  margin: 14px 0 0;
+  padding: 14px 16px;
+  border: 1.5px dashed var(--sep);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* ---------- 家の在庫: 少ないもの・一覧に出す商品の編集 ---------- */
+.notice.is-warn {
+  background: var(--warn-soft);
+}
+
+.notice-done {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+
+.stock-show {
+  cursor: pointer;
+}
+
+/* 在庫の行は、名前が折り返しすぎないよう ＋− を詰める */
+.stock-row .stepper {
+  gap: 2px;
+}
+
+.stock-row .stock-count {
+  min-width: 46px;
+}
+
+.stock-row.is-hidden .thumb,
+.stock-row.is-hidden .row-title {
+  opacity: 0.45;
 }

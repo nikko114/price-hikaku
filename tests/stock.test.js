@@ -1,17 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isTracked, stockUnitOf, isLow, stockIncrementOf, fmtStock } from '../js/stock.js';
+import { stockOf, isStockShown, stockUnitOf, isLow, stockIncrementOf, fmtStock } from '../js/stock.js';
 
 const egg = { id: 'egg', unitType: 'count', countLabel: '個', stock: 2, stockMin: 3 };
 const tp = { id: 'tp', unitType: 'count', countLabel: 'ロール', stock: 8, stockMin: 4 };
 const milk = { id: 'milk', unitType: 'volume', stock: 1, stockMin: null };
 const chicken = { id: 'chicken', unitType: 'weight' };
 
-test('記録しているか・数え方・少ないか', () => {
-  assert.equal(isTracked(egg), true);
-  assert.equal(isTracked(chicken), false);
-  assert.equal(isTracked({ stock: null }), false);
-  assert.equal(isTracked({ stock: 0 }), true);
+test('在庫の数（数えていなければ 0）・一覧に出すか', () => {
+  assert.equal(stockOf(egg), 2);
+  assert.equal(stockOf(chicken), 0);
+  assert.equal(stockOf({ stock: null }), 0, '前の版で「記録をやめた」商品も 0');
+  assert.equal(stockOf(null), 0);
+  assert.equal(isStockShown(chicken), true, 'ふつうは全部の商品を出す');
+  assert.equal(isStockShown({ ...egg, stockHidden: true }), false);
+  assert.equal(isStockShown(null), false);
+});
+
+test('数え方・少ないか', () => {
   assert.equal(stockUnitOf(egg), '個');
   assert.equal(stockUnitOf(tp), 'ロール');
   assert.equal(stockUnitOf(milk), '個');
@@ -19,6 +25,8 @@ test('記録しているか・数え方・少ないか', () => {
   assert.equal(isLow(tp), false);
   assert.equal(isLow(milk), false, '知らせる数がなければ少ないとは言わない');
   assert.equal(isLow({ ...tp, stock: 4 }), true, 'ちょうどその数でも少ない');
+  assert.equal(isLow({ ...chicken, stockMin: 0 }), true, 'まだ数えていない（0）商品も、知らせる数が 0 なら少ない');
+  assert.equal(isLow({ ...egg, stockHidden: true }), false, '一覧に出していない商品は知らせない');
 });
 
 test('「買った」記録で増える在庫の数', () => {

@@ -1,10 +1,17 @@
 // 家の在庫（DOM に触らない純粋関数）
-// 在庫は商品ごとに product.stock（数。null/undefined なら記録していない）と
-// product.stockMin（これ以下になったら「少ない」。null なら知らせない）で持つ
+// 在庫は商品ごとに持つ:
+//   product.stock       家にある数（まだ数えていなければ 0 とみなす）
+//   product.stockMin    これ以下になったら「少ない」（null なら知らせない）
+//   product.stockHidden true なら在庫の一覧に出さない（「少ない」の知らせも出さない）
 import { boughtCountOf } from './savings.js';
 
-export function isTracked(product) {
-  return Number.isFinite(product?.stock);
+export function stockOf(product) {
+  return Number.isFinite(product?.stock) ? product.stock : 0;
+}
+
+// 在庫の一覧に出す商品か
+export function isStockShown(product) {
+  return !!product && !product.stockHidden;
 }
 
 // 在庫の数え方: 個数で比べる商品はその数え方（個・ロール・枚…）、それ以外は「個」（パック・本・袋の数）
@@ -13,7 +20,7 @@ export function stockUnitOf(product) {
 }
 
 export function isLow(product) {
-  return isTracked(product) && Number.isFinite(product.stockMin) && product.stock <= product.stockMin;
+  return isStockShown(product) && Number.isFinite(product.stockMin) && stockOf(product) <= product.stockMin;
 }
 
 // 「買った」記録で増える在庫の数

@@ -1,11 +1,12 @@
 // 画面どうしで使い回す部品
-import { html, raw, appBar, backButton, emptyState, mount } from '../ui.js';
+import { html, raw, appBar, backButton, emptyState, mount, toast, saveErrorMessage } from '../ui.js';
 import { unitPriceText } from '../format.js';
 import { categoryEmoji } from '../defaults.js';
 import { summarize, groupBy } from '../compare.js';
 import { todayStr } from '../format.js';
 import * as state from '../state.js';
 import { isLow } from '../stock.js';
+import { PRODUCT_SORTS, normalizeSort, productComparator } from '../sorting.js';
 
 // 商品の写真（なければカテゴリの絵文字 or 名前の1文字目）
 export function thumb(product, { size = '' } = {}) {
@@ -48,7 +49,7 @@ export function allSummaries() {
   return state.products().map((p) => summarize(p, groups.get(p.id) || [], { today, staleDays: s.staleDays }));
 }
 
-// 商品タブの上の「商品｜買い物リスト」切り替え（履歴を増やさないよう置き換えで移る）
+// 商品タブの「商品｜リスト｜在庫」切り替え。上のバーの真ん中に置く（履歴を増やさないよう置き換えで移る）
 export function productsTabs(active) {
   const n = state.listItems().filter((x) => !x.checked).length;
   const low = state.products().filter(isLow).length;
@@ -84,4 +85,41 @@ export function categoryNames() {
   const names = state.settings().categories.map((c) => c.name);
   for (const p of state.products()) if (p.category && !names.includes(p.category)) names.push(p.category);
   return names;
+}
+
+// ---- 商品の並び順（商品・買い物リスト・家の在庫で共通。設定に保存する） ----
+export function productSort() {
+  return normalizeSort(state.settings().productSort);
+}
+
+export function sortSelect() {
+  const cur = productSort();
+  return html`<select class="sort-select" data-ref="sort" aria-label="並び替え">
+    ${PRODUCT_SORTS.map(([v, t]) => html`<option value="${v}" ${cur === v ? 'selected' : ''}>${t}</option>`)}
+  </select>`;
+}
+
+// 並び順を変える（保存すると画面は描き直される）
+export function saveProductSort(value) {
+  const v = normalizeSort(value);
+  if (v === productSort()) return;
+  try {
+    state.updateSettings({ productSort: v });
+  } catch (err) {
+    toast(saveErrorMessage(err));
+  }
+}
+
+// 商品ID → 集計
+export function summaryMap(summaries = allSummaries()) {
+  return new Map(summaries.map((s) => [s.product.id, s]));
+}
+
+/**
+ * 商品を設定の並び順に並べた新しい配列
+ * @param {object[]} products
+ * @param {Map<string, object>} summaries 商品ID → 集計（「最近の記録順」に使う）
+ */
+export function sortProducts(products, summaries) {
+  return [...products].sort(productComparator(productSort(), (p) => summaries.get(p.id)?.latest?.record || null));
 }

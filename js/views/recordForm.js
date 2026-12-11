@@ -10,7 +10,7 @@ import {
 } from '../units.js';
 import { summarize, judge, byNewest } from '../compare.js';
 import { savingsOf } from '../savings.js';
-import { isTracked, stockUnitOf, stockIncrementOf, fmtStock } from '../stock.js';
+import { isStockShown, stockOf, stockUnitOf, stockIncrementOf, fmtStock } from '../stock.js';
 import {
   todayStr, isValidDateStr, fmtDate, relativeDay, fmtPrice, perText, unitPriceText, diffAmountText, fmtPercent,
 } from '../format.js';
@@ -70,7 +70,7 @@ export default {
       isSale: false,
       bought: false, // 買った（節約メーターに入れる）
       boughtCount: '1',
-      addStock: true, // 買ったら家の在庫に足す（在庫を記録している商品だけ）
+      addStock: true, // 買ったら家の在庫に足す（在庫の一覧に出している商品だけ）
       note: '',
     };
 
@@ -107,6 +107,7 @@ export default {
       if (query.unit && unitTypeOf(query.unit)) f.unit = query.unit;
       if (query.pack) f.pack = query.pack;
       if (query.bought === '1') f.bought = true; // 買い物リストの「記録」から
+      if (/^\d+$/.test(query.count || '')) f.boughtCount = String(Math.min(99, Math.max(1, Number(query.count)))); // リストの買う数
       if (f.storeId) f.taxMode = state.store(f.storeId).priceInput || f.taxMode;
       applyProductDefaults();
     }
@@ -452,13 +453,15 @@ export default {
       mount(ref('unit'), unitOptionsHtml());
       ref('unit').value = f.unit;
     }
-    // 在庫を記録している商品を「買った」なら、在庫に足すか選べる（新しい記録のときだけ）
+    // 「買った」なら、家の在庫に足すか選べる（新しい記録のときだけ。在庫の一覧に出していない商品は除く）
     function stockOfferHtml() {
       const p = currentProduct();
-      if (editing || !f.bought || !p || !isTracked(p)) return '';
-      const n = stockIncrementOf({ amount: parseNumber(f.amount), packCount: f.pack === '' ? 1 : parseNumber(f.pack), boughtCount: boughtCount() }, p);
+      if (editing || !f.bought || (p && !isStockShown(p))) return '';
+      const target = p || calcProduct(); // 新しい商品は、選んでいる単位で数える
+      const n = stockIncrementOf({ amount: parseNumber(f.amount), packCount: f.pack === '' ? 1 : parseNumber(f.pack), boughtCount: boughtCount() }, target);
       if (!Number.isFinite(n) || n <= 0) return '';
-      return html`<label class="check-line"><input type="checkbox" data-ref="addStock" ${f.addStock ? 'checked' : ''}> 🏠 家の在庫に +${fmtStock(n)}${stockUnitOf(p)} する（いま ${fmtStock(p.stock)}${stockUnitOf(p)}）</label>`;
+      const unit = stockUnitOf(target);
+      return html`<label class="check-line"><input type="checkbox" data-ref="addStock" ${f.addStock ? 'checked' : ''}> 🏠 家の在庫に +${fmtStock(n)}${unit} する（いま ${fmtStock(stockOf(p))}${unit}）</label>`;
     }
 
     function renderStockOffer() {
@@ -710,11 +713,11 @@ export default {
           toast(saveErrorMessage(e));
           return;
         }
-        // 買ったら家の在庫に足す
-        if (!editing && f.bought && f.addStock && p && isTracked(p)) {
-          const n = stockIncrementOf(record, p);
+        // 買ったら家の在庫に足す（新しく作った商品にも）
+        const boughtProduct = state.product(saved.productId);
+        if (!editing && f.bought && f.addStock && isStockShown(boughtProduct)) {
           try {
-            state.adjustStock(p.id, n);
+            state.adjustStock(boughtProduct.id, stockIncrementOf(record, boughtProduct));
           } catch (e) {
             console.error(e);
           }

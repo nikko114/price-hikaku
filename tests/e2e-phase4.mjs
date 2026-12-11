@@ -90,26 +90,47 @@ const shot = async (name) => {
   await page.screenshot({ path: join(SHOTS, `${String(shotNo).padStart(2, '0')}-${name}.png`), fullPage: true });
 };
 const listInStorage = () => page.evaluate(() => JSON.parse(localStorage.getItem('ph.v1.list') || '[]'));
+const othersTitles = () => page.locator('.view [data-add-product] .row-title').allInnerTexts();
 
 await page.goto(BASE);
 await page.waitForSelector('.seg-tabs');
 
-step('買い物リスト: 商品タブの上の切り替えから開く（空）');
+step('買い物リスト: 上のバーの切り替えから開く。何も入っていなくても全部の商品が並ぶ');
 await page.click('.seg-tabs a[href="#/list"]');
-await page.waitForSelector('[data-ref="addq"]');
-assert.match(await text('.view'), /買い物リストは空です/);
+await page.waitForSelector('[data-ref="q"]');
 assert.equal(await page.getAttribute('.seg-tabs a[href="#/list"]', 'aria-current'), 'page');
+assert.equal(await page.evaluate(() => !!document.querySelector('.appbar .seg-tabs') && !document.querySelector('.page .seg-tabs')), true, '切り替えは上のバーの中');
+assert.match(await text('.view'), /買うものはまだありません/);
+assert.match(await text('.view'), /ほかの商品（4）/);
+assert.deepEqual((await othersTitles()).sort(), ['冷凍うどん', '卵', '牛乳', '鶏むね肉'].sort());
 
-step('検索して入れる → 続けて入れられる（入力欄に戻る）');
-await page.fill('[data-ref="addq"]', '鶏');
+step('＋で買うものに入る（上に出る）。ほかの商品からは消える');
 await page.click('[data-add-product="chicken"]');
 await page.waitForSelector('[data-toggle]');
-assert.equal(await page.inputValue('[data-ref="addq"]'), '');
-assert.equal(await page.evaluate(() => document.activeElement?.dataset.ref), 'addq');
-await page.fill('[data-ref="addq"]', '牛乳');
-await page.press('[data-ref="addq"]', 'Enter'); // ぴったりの名前なら Enter で入る
-await page.fill('[data-ref="addq"]', 'ティッシュ');
-await page.press('[data-ref="addq"]', 'Enter'); // 商品にないものはメモとして
+assert.match(await text('.view'), /ほかの商品（3）/);
+assert.ok(!(await othersTitles()).includes('鶏むね肉'));
+assert.equal((await listInStorage())[0].qty, 1);
+
+step('買う数を ＋−で変える（1 のときの − は外す）');
+await page.click('[aria-label="鶏むね肉を1つ増やす"]');
+await page.click('[aria-label="鶏むね肉を1つ増やす"]');
+await page.click('[aria-label="鶏むね肉を1つ減らす"]');
+await page.waitForFunction(() => JSON.parse(localStorage.getItem('ph.v1.list'))[0].qty === 2);
+assert.match(await text('.list-item'), /鶏むね肉 .* 2/);
+
+step('検索欄: 入れると絞り込み。Enter でぴったりの商品・メモを入れて、続けて入力できる');
+await page.fill('[data-ref="q"]', '牛');
+await page.waitForFunction(() => /ほかの商品（1）/.test(document.querySelector('.view').innerText));
+assert.deepEqual(await othersTitles(), ['牛乳']);
+assert.equal(await page.locator('.list-item').count(), 0, '買うものも絞り込む（鶏むね肉は出ない）');
+await page.fill('[data-ref="q"]', '牛乳');
+await page.press('[data-ref="q"]', 'Enter'); // ぴったりの名前なら Enter で入る
+await page.waitForFunction(() => JSON.parse(localStorage.getItem('ph.v1.list')).some((x) => x.productId === 'milk'));
+assert.equal(await page.inputValue('[data-ref="q"]'), '');
+assert.equal(await page.evaluate(() => document.activeElement?.dataset.ref), 'q', '入力欄に戻る');
+await page.fill('[data-ref="q"]', 'ティッシュ');
+await page.waitForSelector('[data-act="add-memo"]');
+await page.press('[data-ref="q"]', 'Enter'); // 商品にないものはメモとして
 await page.waitForFunction(() => document.querySelectorAll('[data-toggle]').length === 3);
 assert.match(await text('.seg-tabs'), /リスト\s*3/);
 
@@ -125,6 +146,7 @@ const sections = await page.locator('.view .section .section-title').allInnerTex
 assert.ok(sections.includes('業務スーパー 〇〇店 で買う（1）'), sections.join(' / '));
 assert.ok(sections.includes('イオン 〇〇店 で買う（1）'), sections.join(' / '));
 assert.ok(sections.includes('お店がまだ決まらないもの（2）'), sections.join(' / '));
+assert.ok(sections.includes('ほかの商品（1）'), sections.join(' / '));
 const gyomuSection = page.locator('.view .section', { hasText: '業務スーパー 〇〇店 で買う' });
 assert.match((await gyomuSection.innerText()).replace(/\s+/g, ' '), /鶏むね肉 ¥58\.0\/100g ・ 2kg ¥1,160/);
 const noneSection = page.locator('.view .section', { hasText: 'お店がまだ決まらないもの' });
@@ -132,26 +154,41 @@ assert.match((await noneSection.innerText()).replace(/\s+/g, ' '), /ティッシ
 assert.match((await noneSection.innerText()).replace(/\s+/g, ' '), /卵 まだ値段の記録がありません/);
 await shot('list');
 
-step('買ったらチェック → 「買ったもの」へ。数が減る');
+step('買ったらチェック → 「買ったもの」へ（買う数も出る）。数が減る');
 await page.click('[aria-label="鶏むね肉を買った"]');
 await page.waitForSelector('.list-item.is-done');
 assert.match(await text('.seg-tabs'), /リスト\s*3/);
 assert.match(await text('.view'), /✓ 買ったもの（1）/);
-assert.equal(await page.locator('.list-item.is-done a.link-btn', { hasText: '記録' }).count(), 1);
+assert.match(await text('.list-item.is-done'), /鶏むね肉 ×2/);
+assert.match(await page.getAttribute('.list-item.is-done a.link-btn', 'href'), /bought=1&count=2/);
 await shot('list-checked');
 
-step('外す → 元に戻す');
+step('買う数が 1 のときの − で外す → 元に戻す');
 await page.click('[aria-label="ティッシュをリストから外す"]');
 await page.waitForFunction(() => !/ティッシュ/.test(document.querySelector('.view').innerText));
 await page.click('.toast button');
 await page.waitForFunction(() => /ティッシュ/.test(document.querySelector('.view').innerText));
 
-step('買ったものを消す');
+step('並び順はリスト・在庫・商品で共通（設定に保存）');
+await page.selectOption('[data-ref="sort"]', 'name');
+await page.waitForFunction(() => JSON.parse(localStorage.getItem('ph.v1.settings')).productSort === 'name');
+await page.click('.seg-tabs a[href="#/stock"]');
+await page.waitForSelector('.stock-row');
+assert.equal(await page.inputValue('[data-ref="sort"]'), 'name');
+await page.click('.seg-tabs a[href="#/"]');
+await page.waitForSelector('.view .list a.row');
+assert.equal(await page.inputValue('[data-ref="sort"]'), 'name');
+await page.selectOption('[data-ref="sort"]', 'recent');
+await page.click('.seg-tabs a[href="#/list"]');
+await page.waitForSelector('.list-item');
+
+step('買ったものを消す → ほかの商品に戻る');
 await page.click('[data-act="clear-done"]');
 await page.waitForFunction(() => !/買ったもの（/.test(document.querySelector('.view').innerText));
 let list = await listInStorage();
 assert.equal(list.length, 3);
 assert.ok(!list.some((x) => x.productId === 'chicken'));
+assert.ok((await othersTitles()).includes('鶏むね肉'));
 
 step('商品ページ: リストに入っていれば「外す」');
 await page.goto(`${BASE}#/products/milk`);
@@ -198,7 +235,9 @@ const firstTitle = await page.locator('.view .section .section-title').first().i
 assert.equal(firstTitle, 'イオン 〇〇店 で買う（1）');
 const gyomu2 = (await page.locator('.view .section', { hasText: '業務スーパー 〇〇店 で買う' }).innerText()).replace(/\s+/g, ' ');
 assert.match(gyomu2, /📍 ここ（イオン 〇〇店）だと ¥73\.0（\+¥15\.0）/);
-assert.doesNotMatch(gyomu2.split('冷凍うどん')[1] || '', /ここ（/, 'イオンの記録がないものには出さない');
+assert.doesNotMatch(await page.locator('.list-item', { hasText: '冷凍うどん' }).innerText(), /ここ（/, 'イオンの記録がないものには出さない');
+assert.ok(gyomu2.indexOf('冷凍うどん') < gyomu2.indexOf('鶏むね肉'), 'まとまりの中も商品の並び順（最近の記録順）');
+assert.equal(await page.locator('[aria-label="冷凍うどんをリストから外す"]').count(), 1, '昔の項目（数なし）は 1 として出す');
 await shot('list-here');
 await context.close();
 
@@ -265,10 +304,10 @@ await page.goto(`${BASE}#/products/chicken`);
 await page.waitForSelector('.record-row');
 assert.match(await text2('.view'), /🛒 買った×2/);
 
-step('買い物リストの「記録」からは「買った」がオンで開く');
+step('買い物リストの「記録」からは「買った」がオンで、買う数も入って開く');
 await page.evaluate(() => {
   const t = new Date().toISOString();
-  localStorage.setItem('ph.v1.list', JSON.stringify([{ id: 'l1', productId: 'milk', name: '', checked: true, checkedAt: t, createdAt: t, updatedAt: t }]));
+  localStorage.setItem('ph.v1.list', JSON.stringify([{ id: 'l1', productId: 'milk', name: '', qty: 3, checked: true, checkedAt: t, createdAt: t, updatedAt: t }]));
 });
 await page.goto(`${BASE}#/list`);
 await page.reload();
@@ -276,6 +315,7 @@ await page.click('.list-item.is-done a.link-btn');
 await page.waitForSelector('[data-ref="bought"]');
 assert.equal(await page.isChecked('[data-ref="bought"]'), true);
 assert.equal(await page.isVisible('[data-ref="boughtCountBox"]'), true);
+assert.equal(await page.inputValue('[data-ref="boughtCount"]'), '3');
 await context.close();
 
 // ================= 3. 重複したお店の統合 =================

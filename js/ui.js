@@ -36,11 +36,14 @@ export function mount(el, content) {
 }
 
 /** 上のバー。large=true はタブ画面用（左寄せの大きいタイトル） */
-export function appBar({ title, large = false, left = null, right = null }) {
-  return html`<header class="appbar${large ? ' is-large' : ''}">
+// center を渡すと、題名の代わりに真ん中へ置く（「商品｜リスト｜在庫」の切り替えなど。題名は読み上げ用に残す）
+export function appBar({ title, large = false, left = null, right = null, center = null }) {
+  return html`<header class="appbar${large ? ' is-large' : ''}${center ? ' has-center' : ''}">
     <div class="appbar-row">
       <div class="appbar-side">${left}</div>
-      <h1 class="appbar-title">${title}</h1>
+      ${center
+        ? html`<h1 class="sr-only">${title}</h1><div class="appbar-center">${center}</div>`
+        : html`<h1 class="appbar-title">${title}</h1>`}
       <div class="appbar-side is-right">${right}</div>
     </div>
   </header>`;

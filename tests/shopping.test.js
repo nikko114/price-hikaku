@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupShoppingList } from '../js/shopping.js';
+import { groupShoppingList, listQtyOf } from '../js/shopping.js';
 import { summarize } from '../js/compare.js';
 
 const TODAY = '2026-12-10';
@@ -52,4 +52,22 @@ test('いまいるお店のまとまりを先頭に。最安でないお店に�
 
 test('空のリスト', () => {
   assert.deepEqual(groupShoppingList([], summaryOf), { groups: [], done: [], openCount: 0 });
+});
+
+test('まとまりの中の並び順を変えられる（商品の並び順にそろえる）', () => {
+  const byCreated = (a, b) => (b.item.createdAt || '').localeCompare(a.item.createdAt || '');
+  const list = [
+    item('x', { productId: 'chicken', createdAt: '2026-12-01T00:00:00Z' }),
+    item('y', { productId: 'udon', createdAt: '2026-12-05T00:00:00Z' }),
+  ];
+  assert.deepEqual(groupShoppingList(list, summaryOf).groups[0].items.map((e) => e.item.id), ['x', 'y'], 'ふつうは名前順（鶏むね肉 → 冷凍うどん）');
+  assert.deepEqual(groupShoppingList(list, summaryOf, { compare: byCreated }).groups[0].items.map((e) => e.item.id), ['y', 'x']);
+});
+
+test('買う数（昔の項目には数がないので 1）', () => {
+  assert.equal(listQtyOf({ qty: 3 }), 3);
+  assert.equal(listQtyOf({}), 1);
+  assert.equal(listQtyOf({ qty: 0 }), 1);
+  assert.equal(listQtyOf({ qty: '2' }), 2);
+  assert.equal(listQtyOf(null), 1);
 });

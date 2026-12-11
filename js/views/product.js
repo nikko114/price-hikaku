@@ -11,18 +11,24 @@ import {
 import { compareUnitText, UNIT_TYPES, qtyPerYen, baseUnitLabel } from '../units.js';
 import { thumb, priceTag, segmented, pressSeg, notFound, storeName } from './common.js';
 import { lineChart, assignSlots, dateToMs, tickDecimals } from '../chart.js';
-import { isTracked, isLow, stockUnitOf, fmtStock } from '../stock.js';
+import { isStockShown, isLow, stockUnitOf } from '../stock.js';
 import { stockStepper, handleStockClick } from './stock.js';
 
+// 家の在庫（一覧に出さない設定の商品は、出すスイッチだけ）
 function stockCardHtml(product) {
-  if (!isTracked(product)) {
-    return html`<section class="section"><button type="button" class="btn is-block is-tonal" data-act="stock-start">🏠 家の在庫を記録する</button></section>`;
+  const showSwitch = html`<div class="field field-inline">
+    <label class="field-label" for="stock-show">${isStockShown(product) ? '在庫の一覧に出す' : '🏠 家の在庫の一覧に出す'}</label>
+    <input id="stock-show" type="checkbox" class="switch" data-ref="stockShow" ${isStockShown(product) ? 'checked' : ''}>
+  </div>`;
+  if (!isStockShown(product)) {
+    return html`<section class="section"><div class="card stock-card">${showSwitch}</div></section>`;
   }
   const unit = stockUnitOf(product);
+  const low = isLow(product);
   return html`<section class="section">
-    <div class="card stock-card${isLow(product) ? ' is-low' : ''}">
+    <div class="card stock-card${low ? ' is-low' : ''}">
       <div class="field field-inline">
-        <span class="field-label">🏠 家にある${isLow(product) ? html` <span class="badge is-warn">少ない</span>` : ''}</span>
+        <span class="field-label">🏠 家にある${low ? html` <span class="badge is-warn">少ない</span>` : ''}</span>
         ${stockStepper(product)}
       </div>
       <div class="field field-inline">
@@ -32,7 +38,7 @@ function stockCardHtml(product) {
           ${[0, 1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => html`<option value="${n}" ${product.stockMin === n ? 'selected' : ''}>${n}${unit}以下</option>`)}
         </select>
       </div>
-      <div class="field"><button type="button" class="link-btn is-small" data-act="stock-stop">在庫の記録をやめる</button></div>
+      ${showSwitch}
     </div>
   </section>`;
 }
@@ -230,14 +236,6 @@ export default {
       }
       if (handleStockClick(e)) return;
       const act = e.target.closest('[data-act]')?.dataset.act;
-      if (act === 'stock-start' || act === 'stock-stop') {
-        try {
-          state.setStock(product.id, act === 'stock-start' ? 0 : null);
-        } catch (err) {
-          toast(saveErrorMessage(err));
-        }
-        return;
-      }
       if (act === 'list-add') {
         try {
           state.addToList({ productId: product.id });
@@ -267,9 +265,11 @@ export default {
     });
 
     el.addEventListener('change', (e) => {
-      if (e.target.dataset.ref !== 'stockMin') return;
+      const ref = e.target.dataset.ref;
+      if (ref !== 'stockMin' && ref !== 'stockShow') return;
       try {
-        state.setStockMin(product.id, e.target.value === '' ? null : Number(e.target.value));
+        if (ref === 'stockMin') state.setStockMin(product.id, e.target.value === '' ? null : Number(e.target.value));
+        else state.setStockHidden(product.id, !e.target.checked);
       } catch (err) {
         toast(saveErrorMessage(err));
       }

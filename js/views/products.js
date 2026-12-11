@@ -6,20 +6,15 @@ import * as images from '../images.js';
 import { matches } from '../search.js';
 import { relativeDay, todayStr, daysBetween } from '../format.js';
 import { DEFAULT_CATEGORIES } from '../defaults.js';
-import { thumb, priceTag, allSummaries, storeName, productsTabs } from './common.js';
+import { thumb, priceTag, allSummaries, storeName, productsTabs, productSort, sortSelect, saveProductSort } from './common.js';
 import * as geo from '../geo.js';
 import { canAutoLocate } from './location.js';
 import { savingsTile } from './savings.js';
-import { isTracked, isLow, stockUnitOf, fmtStock } from '../stock.js';
+import { isStockShown, isLow, stockOf, stockUnitOf, fmtStock } from '../stock.js';
+import { productComparator } from '../sorting.js';
 
-// 画面を作り直しても検索条件は残す
-const ui = { query: '', category: '', sort: 'recent' };
-
-const SORTS = [
-  ['recent', '最近の記録順'],
-  ['name', '名前順'],
-  ['created', '登録が新しい順'],
-];
+// 画面を作り直しても検索条件は残す（並び順は設定に保存して、リスト・在庫と共通）
+const ui = { query: '', category: '' };
 
 function installHint() {
   const m = state.meta();
@@ -49,24 +44,19 @@ function backupHint() {
   </div>`;
 }
 
+// 集計（summary）を設定の並び順に
 function sortItems(items) {
-  const byName = (a, b) => a.product.name.localeCompare(b.product.name, 'ja');
-  if (ui.sort === 'name') return items.sort(byName);
-  if (ui.sort === 'created') return items.sort((a, b) => (b.product.createdAt || '').localeCompare(a.product.createdAt || ''));
-  // 最近の記録順（記録のない商品は後ろ）
-  return items.sort((a, b) => {
-    const la = a.latest?.record;
-    const lb = b.latest?.record;
-    if (la && lb) return la.date !== lb.date ? lb.date.localeCompare(la.date) : (lb.createdAt || '').localeCompare(la.createdAt || '');
-    if (la) return -1;
-    if (lb) return 1;
-    return (b.product.createdAt || '').localeCompare(a.product.createdAt || '');
-  });
+  const latest = new Map(items.map((s) => [s.product.id, s.latest?.record || null]));
+  const cmp = productComparator(productSort(), (p) => latest.get(p.id));
+  return items.sort((a, b) => cmp(a.product, b.product));
 }
 
+// 家にあるもの・少ないものだけ 🏠 を出す（0 のものまで出すとうるさいので）
 function stockBadge(p) {
-  if (!isTracked(p)) return '';
-  return html` <span class="badge ${isLow(p) ? 'is-warn' : 'is-stock'}">🏠 ${fmtStock(p.stock)}${stockUnitOf(p)}</span>`;
+  if (!isStockShown(p)) return '';
+  const low = isLow(p);
+  if (!low && stockOf(p) <= 0) return '';
+  return html` <span class="badge ${low ? 'is-warn' : 'is-stock'}">🏠 ${fmtStock(stockOf(p))}${stockUnitOf(p)}</span>`;
 }
 
 function rowHtml(sum, mode, today) {
@@ -136,9 +126,8 @@ export default {
     if (ui.category && !used.has(ui.category)) ui.category = '';
 
     mount(el, html`
-      ${appBar({ title: '商品', large: true, right: html`<a class="appbar-btn" href="#/products/new" aria-label="商品を追加">${icons.plus}</a>` })}
+      ${appBar({ title: '商品', center: productsTabs('products'), right: html`<a class="appbar-btn" href="#/products/new" aria-label="商品を追加">${icons.plus}</a>` })}
       <div class="page">
-        ${productsTabs('products')}
         <div data-ref="here"></div>
         ${savingsTile()}
         ${installHint()}
@@ -150,9 +139,7 @@ export default {
                 ${icons.search}
                 <input type="search" placeholder="商品をさがす" value="${ui.query}" data-ref="q" autocomplete="off" enterkeyhint="search" aria-label="商品をさがす">
               </label>
-              <select class="sort-select" data-ref="sort" aria-label="並び替え">
-                ${SORTS.map(([v, t]) => html`<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`)}
-              </select>
+              ${sortSelect()}
             </div>
             ${categories.length > 1
               ? html`<div class="chips" role="group" aria-label="カテゴリで絞り込む">
@@ -180,10 +167,7 @@ export default {
       }
     });
     el.addEventListener('change', (e) => {
-      if (e.target.dataset.ref === 'sort') {
-        ui.sort = e.target.value;
-        renderList(listEl, summaries);
-      }
+      if (e.target.dataset.ref === 'sort') saveProductSort(e.target.value);
     });
     el.addEventListener('click', (e) => {
       const chip = e.target.closest('[data-cat]');

@@ -1,5 +1,7 @@
 // 商品一覧（ホーム）
-import { html, mount, appBar, emptyState, isStandalone, isMobile, isIOS } from '../ui.js';
+import { html, mount, appBar, emptyState, isStandalone, isMobile, isIOS, ask } from '../ui.js';
+import * as router from '../router.js';
+import { scanBarcode } from '../scanner.js';
 import { icons } from '../icons.js';
 import * as state from '../state.js';
 import * as images from '../images.js';
@@ -83,7 +85,7 @@ function renderList(listEl, summaries) {
   const today = todayStr();
   const filtered = summaries.filter((s) => {
     if (ui.category && s.product.category !== ui.category) return false;
-    return matches(ui.query, s.product.name, s.product.category, s.product.memo);
+    return matches(ui.query, s.product.name, s.product.category, s.product.memo, ...(s.product.barcodes || []));
   });
   if (!filtered.length) {
     mount(listEl, html`<li class="list-empty">「${ui.query || ui.category}」に合う商品はありません</li>`);
@@ -91,6 +93,26 @@ function renderList(listEl, summaries) {
   }
   mount(listEl, sortItems(filtered).map((s) => rowHtml(s, mode, today)));
   images.hydrate(listEl);
+}
+
+// バーコードを読んで、登録済みの商品なら開く。まだなら記録の画面へ（読んだ番号を持っていく）
+async function scanFromHome() {
+  const code = await scanBarcode({ note: '登録済みの商品なら、その商品を開きます' });
+  if (!code) return;
+  const p = state.productByBarcode(code);
+  if (p) {
+    router.navigate(`/products/${p.id}`);
+    return;
+  }
+  const v = await ask({
+    title: 'まだ登録されていないバーコードです',
+    message: `${code}\n値段を記録するときに、商品を選ぶ（または新しく登録する）と、このバーコードを登録します。`,
+    buttons: [
+      { label: 'キャンセル', value: null, style: 'cancel' },
+      { label: '値段を記録する', value: 'record', style: 'primary' },
+    ],
+  });
+  if (v === 'record') router.navigate(`/record?jan=${code}`);
 }
 
 // 「📍 〇〇店の近くにいます」（位置情報が許可済みのときだけ。勝手に許可は聞かない）
@@ -153,6 +175,7 @@ export default {
               <label class="search">
                 ${icons.search}
                 <input type="search" placeholder="商品をさがす" value="${ui.query}" data-ref="q" autocomplete="off" enterkeyhint="search" aria-label="商品をさがす">
+                <button type="button" class="search-btn" data-act="scan" aria-label="バーコードで商品を探す">${icons.barcode}</button>
               </label>
               ${sortSelect()}
             </div>
@@ -193,6 +216,7 @@ export default {
         return;
       }
       const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'scan') scanFromHome();
       if (act === 'dismiss-install') state.updateMeta({ installHintDismissed: true });
       if (act === 'snooze-backup') state.updateMeta({ backupHintSnoozedAt: new Date().toISOString() });
     });

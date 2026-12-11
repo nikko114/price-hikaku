@@ -10,6 +10,7 @@ import {
   buildBackupFile, readBackupFile, validateBackup, mergeData, deliverFile, downloadFile, dataUrlToBlob,
 } from '../backup.js';
 import { segmented, pressSeg } from './common.js';
+import { buildRecordsCsv, csvFileName } from '../csv.js';
 import { clearOsmCache } from '../geo.js';
 
 // 画面を作り直してもバックアップの準備状態は残す
@@ -117,6 +118,18 @@ export default {
         <section class="section">
           <h2 class="section-title">バックアップ</h2>
           <div class="card" data-ref="backupBox">${backupBoxHtml()}</div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">表計算ソフトで見る</h2>
+          <div class="card">
+            <div class="field">
+              <p class="field-hint">記録を CSV ファイルで書き出します。Numbers・Excel・Google スプレッドシートで開けます（写真は入りません。復元にはバックアップを使ってください）。</p>
+            </div>
+            <div class="field">
+              <button type="button" class="btn is-block" data-act="csv" ${counts.records ? '' : 'disabled'}>${icons.share}<span>記録を CSV で書き出す（${counts.records}件）</span></button>
+            </div>
+          </div>
         </section>
 
         <section class="section">
@@ -253,6 +266,12 @@ export default {
         toast('バックアップをダウンロードしました');
       }
       if (act === 'import') el.querySelector('[data-ref="importFile"]').click();
+      if (act === 'csv') {
+        const text = buildRecordsCsv({ products: state.products(), stores: state.stores(), records: state.records() });
+        const result = await deliverFile(new File([text], csvFileName(todayStr()), { type: 'text/csv' }));
+        if (result === 'shared') toast('CSV を書き出しました');
+        if (result === 'downloaded') toast('CSV をダウンロードしました');
+      }
       if (act === 'clear') {
         const ok = await confirmDanger({
           title: 'すべてのデータを削除しますか？',

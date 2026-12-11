@@ -9,7 +9,7 @@ import {
   todayStr, fmtDate, relativeDay, fmtAmount, fmtPrice, perText, diffAmountText, fmtPercent, unitPriceText, fmtYen, fmtQty,
 } from '../format.js';
 import { compareUnitText, UNIT_TYPES, qtyPerYen, baseUnitLabel } from '../units.js';
-import { thumb, priceTag, segmented, pressSeg, notFound, storeName } from './common.js';
+import { thumb, priceTag, segmented, pressSeg, notFound, storeName, openPhoto } from './common.js';
 import { lineChart, assignSlots, dateToMs, tickDecimals } from '../chart.js';
 import { isStockShown, isLow, stockUnitOf } from '../stock.js';
 import { stockStepper, handleStockClick } from './stock.js';
@@ -110,7 +110,7 @@ function recordsHtml(sum, product, mode, today) {
             ${r.bought ? html`<span class="badge is-bought">🛒 買った${Number(r.boughtCount) > 1 ? `×${r.boughtCount}` : ''}</span>` : ''}</span>
           ${r.note ? html`<span class="row-meta">${r.note}</span>` : ''}
         </span>
-        <span class="row-end">${priceTag(u, product, mode)}</span>
+        <span class="row-end">${priceTag(u, product, mode)}${r.photoId ? html`<span class="photo-mark" role="img" aria-label="写真あり">🧾</span>` : ''}</span>
       </a></li>`)}
     </ul>
   </section>`;
@@ -135,7 +135,7 @@ export default {
       })}
       <div class="page">
         <div class="product-head">
-          ${product.imageId ? thumb(product, { size: 'is-hero' }) : ''}
+          ${product.imageId ? html`<button type="button" class="hero-btn" data-act="view-photo" aria-label="写真を大きく見る">${thumb(product, { size: 'is-hero' })}</button>` : ''}
           <div class="product-meta">
             <h2 class="product-name">${product.name}</h2>
             <p class="product-tags">
@@ -145,6 +145,7 @@ export default {
               <span class="tag">税${product.taxRate}%</span>
             </p>
             ${product.memo ? html`<p class="product-memo">${product.memo}</p>` : ''}
+            ${product.barcodes?.length ? html`<p class="jan-line">${product.barcodes.map((c) => html`<span class="jan-code">${icons.barcode}${c}</span>`)}</p>` : ''}
           </div>
         </div>
 
@@ -236,6 +237,10 @@ export default {
       }
       if (handleStockClick(e)) return;
       const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'view-photo') {
+        openPhoto({ id: product.imageId, label: product.name });
+        return;
+      }
       if (act === 'list-add') {
         try {
           state.addToList({ productId: product.id });

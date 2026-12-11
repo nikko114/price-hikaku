@@ -27,6 +27,21 @@ function validRecord(r) {
   );
 }
 
+// 後から増えた項目（バーコード・記録の写真）は、形がおかしければ外す
+const JAN_RE = /^(\d{8}|\d{13})$/;
+function cleanProduct(p) {
+  if (p.barcodes === undefined) return p;
+  const barcodes = Array.isArray(p.barcodes) ? [...new Set(p.barcodes.filter((c) => typeof c === 'string' && JAN_RE.test(c)))] : [];
+  return { ...p, barcodes };
+}
+
+function cleanRecord(r) {
+  const out = { ...r };
+  if (out.jan != null && !(typeof out.jan === 'string' && JAN_RE.test(out.jan))) out.jan = null;
+  if (out.photoId != null && !isStr(out.photoId)) out.photoId = null;
+  return out;
+}
+
 /**
  * 読み込んだ JSON を確かめて、使える形にする
  * @returns {{ok:boolean, errors:string[], data?:object, images?:object[], skipped?:number}}
@@ -41,11 +56,11 @@ export function validateBackup(obj) {
   if (!d || !Array.isArray(d.products) || !Array.isArray(d.stores) || !Array.isArray(d.records)) errors.push('データが壊れています');
   if (errors.length) return { ok: false, errors };
 
-  const products = d.products.filter(validProduct);
+  const products = d.products.filter(validProduct).map(cleanProduct);
   const stores = d.stores.filter(validStore);
   const productIds = new Set(products.map((p) => p.id));
   const storeIds = new Set(stores.map((s) => s.id));
-  const records = d.records.filter((r) => validRecord(r) && productIds.has(r.productId) && storeIds.has(r.storeId));
+  const records = d.records.filter((r) => validRecord(r) && productIds.has(r.productId) && storeIds.has(r.storeId)).map(cleanRecord);
   // 買い物リスト（古いバックアップにはない）
   const list = (Array.isArray(d.list) ? d.list : []).filter(
     (x) => isObj(x) && isStr(x.id) && (x.productId ? productIds.has(x.productId) : isStr(x.name)),
@@ -113,7 +128,7 @@ export function dataUrlToBlob(dataUrl) {
  * @param {any[]} imageRecords IndexedDB の写真 { id, full: Blob, thumb: Blob, createdAt }
  */
 export async function buildBackupFile({ data, imageRecords, appVersion, dateStr }) {
-  const used = new Set(data.products.map((p) => p.imageId).filter(Boolean));
+  const used = new Set([...data.products.map((p) => p.imageId), ...data.records.map((r) => r.photoId)].filter(Boolean));
   const images = [];
   for (const im of imageRecords) {
     if (!used.has(im.id) || !im.full) continue;

@@ -56,3 +56,18 @@ test('mergeData / backupFileName', () => {
   assert.equal(merged.records.length, 1);
   assert.equal(backupFileName('2026-11-01'), 'price-hikaku-backup-2026-11-01.json');
 });
+
+test('validateBackup: バーコード・記録の写真は形がおかしければ外す', () => {
+  const v = validateBackup(backup({
+    products: [{ ...product, barcodes: ['4901234567894', 'abc', 4901234567894, '4901234567894'] }, { ...product, id: 'p2', barcodes: 'x' }, { ...product, id: 'p3' }],
+    stores: [store],
+    records: [{ ...record, jan: '4901234567894', photoId: 'img1' }, { ...record, id: 'r2', jan: '12', photoId: 5 }],
+  }));
+  assert.deepEqual(v.data.products[0].barcodes, ['4901234567894']);
+  assert.deepEqual(v.data.products[1].barcodes, []);
+  assert.equal('barcodes' in v.data.products[2], false);
+  assert.equal(v.data.records[0].jan, '4901234567894');
+  assert.equal(v.data.records[0].photoId, 'img1');
+  assert.equal(v.data.records[1].jan, null);
+  assert.equal(v.data.records[1].photoId, null);
+});

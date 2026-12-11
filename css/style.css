@@ -812,7 +812,7 @@ button.row:active {
   width: auto;
   max-width: 42%;
   min-height: 44px;
-  padding: 0 30px 0 12px;
+  padding: 0 26px 0 10px;
   border: 0;
   border-radius: var(--radius-sm);
   background-color: var(--card);
@@ -1122,7 +1122,7 @@ button.row:active {
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238e8e96' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 11px center;
+  background-position: right 9px center;
 }
 
 .input.is-short {
@@ -1281,7 +1281,8 @@ button.row:active {
   gap: 8px;
 }
 
-.photo-field .photo-actions {
+.photo-field .photo-actions,
+.photo-actions.is-start {
   justify-content: flex-start;
 }
 
@@ -2439,4 +2440,396 @@ body.no-tabbar #toast-root {
 .stock-row.is-hidden .thumb,
 .stock-row.is-hidden .row-title {
   opacity: 0.45;
+}
+
+/* ---------- バーコードの読み取り（全画面） ---------- */
+.scanner {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #000;
+  color: #fff;
+  overflow: hidden;
+  --frame-w: min(86vw, 420px);
+  --frame-h: min(34vw, 170px);
+}
+
+.scanner::backdrop {
+  background: #000;
+}
+
+.scanner-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.scanner.is-live .scanner-video {
+  opacity: 1;
+}
+
+/* 枠の外を暗くする */
+.scanner-frame {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: var(--frame-w);
+  height: var(--frame-h);
+  transform: translate(-50%, -50%);
+  border-radius: 16px;
+  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.5);
+  outline: 3px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 0;
+  pointer-events: none;
+  transition: outline-color 0.15s;
+}
+
+.scanner.no-camera .scanner-frame {
+  outline-style: dashed;
+  outline-color: rgba(255, 255, 255, 0.35);
+}
+
+.scanner.is-found .scanner-frame {
+  outline-color: #4ade80;
+  outline-width: 4px;
+}
+
+.scanner-line {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 50%;
+  height: 2px;
+  border-radius: 1px;
+  background: #ff5a4f;
+  box-shadow: 0 0 8px rgba(255, 90, 79, 0.8);
+  animation: scanner-line 1.6s ease-in-out infinite alternate;
+}
+
+.scanner:not(.is-live) .scanner-line,
+.scanner.is-found .scanner-line {
+  display: none;
+}
+
+@keyframes scanner-line {
+  from {
+    transform: translateY(calc(var(--frame-h) * -0.32));
+  }
+  to {
+    transform: translateY(calc(var(--frame-h) * 0.32));
+  }
+}
+
+.scanner-top {
+  position: absolute;
+  top: calc(var(--safe-top) + 8px);
+  left: 12px;
+  right: 12px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scanner-tools {
+  display: flex;
+  gap: 8px;
+}
+
+.scanner-btn[aria-pressed="true"] {
+  background: rgba(255, 214, 10, 0.9);
+  color: #16161a;
+}
+
+.scanner-guide {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: calc(42% + var(--frame-h) / 2 + 18px);
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.scanner-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.scanner-msg {
+  margin: 6px auto 0;
+  max-width: 420px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.scanner-msg.is-warn {
+  color: #ffd27a;
+}
+
+.scanner-msg.is-ok {
+  color: #4ade80;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.scanner-note {
+  margin: 6px auto 0;
+  max-width: 420px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.scanner-bottom {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--safe-bottom) + 14px);
+  display: grid;
+  gap: 10px;
+}
+
+.scanner-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.scanner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 22px;
+  background: rgba(40, 40, 44, 0.78);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.scanner-btn .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.scanner-btn:active {
+  background: rgba(70, 70, 76, 0.9);
+}
+
+.scanner-type {
+  display: flex;
+  gap: 8px;
+  max-width: 420px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.scanner-type .input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.95);
+  color: #16161a;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* バーコードの番号 */
+.jan-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.jan-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.jan-code .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--text-2);
+}
+
+/* ---------- 写真を大きく見る ---------- */
+.photo-viewer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #000;
+  color: #fff;
+  overflow: hidden;
+}
+
+.photo-viewer::backdrop {
+  background: #000;
+}
+
+.photo-viewer-scroll {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: calc(var(--safe-top) + 60px) 0 calc(var(--safe-bottom) + 40px);
+}
+
+.photo-viewer-scroll img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+.photo-viewer.is-zoomed .photo-viewer-scroll {
+  place-items: start;
+}
+
+.photo-viewer.is-zoomed .photo-viewer-scroll img {
+  max-width: none;
+  max-height: none;
+  width: auto;
+  cursor: zoom-out;
+}
+
+.photo-viewer-close {
+  position: absolute;
+  top: calc(var(--safe-top) + 8px);
+  left: 12px;
+}
+
+.photo-viewer-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--safe-bottom) + 10px);
+  margin: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* 記録の写真（値札・レシート） */
+.record-photo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.record-photo .thumb {
+  border: 0;
+  padding: 0;
+  cursor: zoom-in;
+}
+
+.photo-mark {
+  font-size: 13px;
+  margin-left: 2px;
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-btn.is-large {
+  width: 46px;
+  height: 46px;
+  border-radius: var(--radius-sm);
+  color: var(--accent-ink);
+}
+
+.icon-btn.is-large .icon {
+  width: 24px;
+  height: 24px;
+}
+
+.toolbar .search {
+  gap: 4px;
+  padding-left: 10px;
+}
+
+.search-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--accent-ink);
+}
+
+.search-btn .icon {
+  width: 24px;
+  height: 24px;
+}
+
+.search-btn:active {
+  background: var(--fill);
+}
+
+.hero-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.product-meta .jan-line {
+  margin: 8px 0 0;
+}
+
+.jan-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.jan-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }

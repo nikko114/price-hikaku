@@ -48,10 +48,11 @@ function toJpeg(canvas, quality) {
 }
 
 // 選ばれた写真を 本体（長辺1024px）＋サムネ（長辺240px）の JPEG にする
+// レシートは字が読めるように fullSide を大きくする
 // （向きはブラウザが補正済み。再エンコードで位置情報などのメタデータは消える）
-export async function processPhoto(file) {
+export async function processPhoto(file, { fullSide = FULL_SIDE } = {}) {
   const img = await loadImage(file);
-  const full = drawScaled(img, FULL_SIDE);
+  const full = drawScaled(img, fullSide);
   const thumb = drawScaled(full, THUMB_SIDE);
   return { full: await toJpeg(full, 0.82), thumb: await toJpeg(thumb, 0.78) };
 }
@@ -117,7 +118,7 @@ export function hydrate(root) {
   }
 }
 
-// どの商品からも使われていない写真を消す
+// どの商品・記録からも使われていない写真を消す
 export async function gcImages() {
   try {
     const used = referencedImageIds();

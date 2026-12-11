@@ -158,3 +158,41 @@ test('買い物リスト: 買う数（1〜99）。買ったものをもう一度
   assert.equal(again.qty, 2);
   assert.equal(state.addToList({ name: 'ティッシュ' }).qty, 1);
 });
+
+test('バーコード: 記録を保存すると商品に付く。ほかの商品に付いていたら移す', () => {
+  state.saveRecord({ record: { productId: 'p3', storeId: 'g', date: '2026-12-05', price: 210, amount: 1, unit: 'L', packCount: 1, jan: '4901234567894' } });
+  assert.deepEqual(state.product('p3').barcodes, ['4901234567894']);
+  assert.equal(state.productByBarcode('4901234567894').id, 'p3');
+  // 同じバーコードでもう一度 → 増えない
+  state.saveRecord({ record: { productId: 'p3', storeId: 'a1', date: '2026-12-06', price: 220, amount: 1, unit: 'L', packCount: 1, jan: '4901234567894' } });
+  assert.deepEqual(state.product('p3').barcodes, ['4901234567894']);
+  assert.equal(state.latestRecordWithJan('4901234567894').date, '2026-12-06');
+  assert.equal(state.latestRecordWithJan('0000000000000'), null);
+  // 別の商品で使う → 移る
+  state.saveRecord({ record: { productId: 'p1', storeId: 'g', date: '2026-12-06', price: 300, amount: 500, unit: 'g', packCount: 1, jan: '4901234567894' } });
+  assert.deepEqual(state.product('p3').barcodes, []);
+  assert.deepEqual(state.product('p1').barcodes, ['4901234567894']);
+  assert.deepEqual(saved('products').find((p) => p.id === 'p1').barcodes, ['4901234567894']);
+});
+
+test('バーコード: 新しい商品と一緒に保存 / 商品の編集で付け替え', () => {
+  const r = state.saveRecord({
+    record: { productId: null, storeId: 'g', date: '2026-12-05', price: 98, amount: 10, unit: '個', packCount: 1, jan: '49123456' },
+    newProduct: { name: '卵', unitType: 'count', compareAmount: 1, countLabel: '個', taxRate: 8 },
+  });
+  assert.deepEqual(state.product(r.productId).barcodes, ['49123456']);
+  assert.equal(r.jan, '49123456');
+  state.updateProduct('p2', { barcodes: ['49123456', '4901234567894'] });
+  assert.deepEqual(state.product(r.productId).barcodes, []);
+  assert.equal(state.productByBarcode('49123456').id, 'p2');
+  const p = state.createProduct({ name: 'たまご', unitType: 'count', compareAmount: 1, barcodes: ['4901234567894'] });
+  assert.deepEqual(state.product('p2').barcodes, ['49123456']);
+  assert.equal(state.productByBarcode('4901234567894').id, p.id);
+  assert.equal(state.productByBarcode(''), null);
+});
+
+test('写真: 商品の写真と記録の写真（値札・レシート）が使用中', () => {
+  state.updateProduct('p1', { imageId: 'imgP' });
+  state.saveRecord({ recordId: 'r3', record: { ...state.record('r3'), photoId: 'imgR' } });
+  assert.deepEqual([...state.referencedImageIds()].sort(), ['imgP', 'imgR']);
+});

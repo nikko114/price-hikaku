@@ -1,5 +1,6 @@
 // 商品の追加・編集
-import { html, mount, appBar, toast, confirmDanger, saveErrorMessage } from '../ui.js';
+import { html, mount, appBar, toast, confirmDanger, saveErrorMessage, ask } from '../ui.js';
+import { scanBarcode } from '../scanner.js';
 import { icons } from '../icons.js';
 import * as state from '../state.js';
 import * as images from '../images.js';
@@ -27,6 +28,7 @@ export default {
       imageId: editing?.imageId || null,
       newPhoto: null, // { full, thumb, previewUrl }
       removePhoto: false,
+      barcodes: [...(editing?.barcodes || [])],
     };
     // 記録があるときは、量の種類（重さ⇄容量など）を変えられない
     const typeLocked = recs.some((r) => unitTypeOf(r.unit) === editing?.unitType);
@@ -45,6 +47,41 @@ export default {
           ${preview ? html`<button type="button" class="link-btn is-danger" data-act="remove-photo">写真を外す</button>` : ''}
         </span>
       </div>`;
+    }
+
+    function janHtml() {
+      return html`${f.barcodes.length
+        ? html`<ul class="jan-list">${f.barcodes.map((c) => html`<li><span class="jan-code">${icons.barcode}${c}</span><button type="button" class="link-btn is-danger" data-remove-jan="${c}" aria-label="${c} を外す">外す</button></li>`)}</ul>`
+        : ''}
+        <button type="button" class="btn is-small" data-act="scan-jan">${icons.barcode}<span>バーコードを読み取って追加</span></button>`;
+    }
+
+    function renderJan() {
+      mount(ref('janBox'), janHtml());
+    }
+
+    async function addBarcode() {
+      const code = await scanBarcode({ title: 'この商品のバーコード', note: '読み取ると、この商品に登録します' });
+      if (!code || !el.isConnected) return;
+      if (f.barcodes.includes(code)) {
+        toast('このバーコードはもう登録されています');
+        return;
+      }
+      const owner = state.productByBarcode(code);
+      if (owner && owner.id !== editing?.id) {
+        const ok = await ask({
+          title: 'ほかの商品のバーコードです',
+          message: `${code} は「${owner.name}」に登録されています。この商品に移しますか？`,
+          buttons: [
+            { label: 'キャンセル', value: false, style: 'cancel' },
+            { label: '移す', value: true, style: 'primary' },
+          ],
+        });
+        if (!ok) return;
+      }
+      f.barcodes = [...f.barcodes, code];
+      renderJan();
+      toast(`バーコード ${code} を追加しました（保存すると登録されます）`);
     }
 
     function categoryHtml() {
@@ -104,6 +141,11 @@ export default {
           </div>
         </section>
         <section class="section">
+          <h2 class="section-title">バーコード（JAN）</h2>
+          <div class="card"><div class="field" data-ref="janBox"></div></div>
+          <p class="section-note">登録しておくと、お店でバーコードを読むだけでこの商品を呼び出せます。大きさ・銘柄ちがいのバーコードもまとめて登録できます。</p>
+        </section>
+        <section class="section">
           <h2 class="section-title">カテゴリ</h2>
           <div class="card"><div class="field" data-ref="catBox">${categoryHtml()}</div></div>
         </section>
@@ -132,6 +174,7 @@ export default {
       </form>`);
     renderPhoto();
     renderUnit();
+    renderJan();
 
     let saving = false;
     async function save() {
@@ -163,6 +206,7 @@ export default {
           taxRate: f.taxRate,
           memo: f.memo.trim(),
           imageId,
+          barcodes: f.barcodes,
         };
         let saved;
         try {
@@ -270,7 +314,14 @@ export default {
         if (seg === 'tax') f.taxRate = Number(v);
         return;
       }
+      const rmJan = e.target.closest('[data-remove-jan]');
+      if (rmJan) {
+        f.barcodes = f.barcodes.filter((c) => c !== rmJan.dataset.removeJan);
+        renderJan();
+        return;
+      }
       const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'scan-jan') addBarcode();
       if (act === 'cancel') router.back(fallback);
       if (act === 'save') save();
       if (act === 'delete') remove();

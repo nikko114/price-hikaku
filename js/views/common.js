@@ -7,7 +7,8 @@ import { todayStr } from '../format.js';
 import * as state from '../state.js';
 import { isLow } from '../stock.js';
 import { PRODUCT_SORTS, normalizeSort, productComparator } from '../sorting.js';
-import { cachedImageUrl } from '../images.js';
+import { cachedImageUrl, imageUrl } from '../images.js';
+import { icons } from '../icons.js';
 
 // 商品の写真（なければカテゴリの絵文字 or 名前の1文字目）
 // 一度読み込んだ写真はすぐに出す（描き直すたびに、絵文字→写真とちらつかないように）
@@ -126,4 +127,29 @@ export function summaryMap(summaries = allSummaries()) {
  */
 export function sortProducts(products, summaries) {
   return [...products].sort(productComparator(productSort(), (p) => summaries.get(p.id)?.latest?.record || null));
+}
+
+// 写真を大きく見る（値札・レシートなど）。写真を押すと原寸と全体表示を切り替える
+export async function openPhoto({ id = null, blob = null, label = '写真' } = {}) {
+  const src = blob ? URL.createObjectURL(blob) : await imageUrl(id, 'full');
+  if (!src) {
+    toast('写真を読み込めませんでした');
+    return;
+  }
+  const dlg = document.createElement('dialog');
+  dlg.className = 'photo-viewer';
+  dlg.setAttribute('aria-label', label);
+  mount(dlg, html`<div class="photo-viewer-scroll"><img src="${src}" alt="${label}"></div>
+    <button type="button" class="scanner-btn photo-viewer-close" data-act="close">${icons.close}<span>閉じる</span></button>
+    <p class="photo-viewer-hint">写真を押すと拡大します</p>`);
+  document.body.appendChild(dlg);
+  dlg.addEventListener('click', (e) => {
+    if (e.target.closest('[data-act="close"]')) dlg.close();
+    else if (e.target.tagName === 'IMG') dlg.classList.toggle('is-zoomed');
+  });
+  dlg.addEventListener('close', () => {
+    dlg.remove();
+    if (blob) URL.revokeObjectURL(src);
+  });
+  dlg.showModal();
 }

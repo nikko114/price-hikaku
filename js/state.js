@@ -41,6 +41,17 @@ export const recordsOfProduct = (id) => data.records.filter((r) => r.productId =
 export const recordsOfStore = (id) => data.records.filter((r) => r.storeId === id);
 export const listItems = () => data.list;
 export const listItemOfProduct = (productId) => data.list.find((x) => x.productId === productId && !x.checked) || null;
+// バーコード（JAN）から商品
+export const productByBarcode = (code) => (code ? data.products.find((p) => Array.isArray(p.barcodes) && p.barcodes.includes(code)) || null : null);
+// そのバーコードで記録したいちばん新しい記録（内容量・入数を入れるため）
+export function latestRecordWithJan(code) {
+  let best = null;
+  for (const r of data.records) {
+    if (r.jan !== code) continue;
+    if (!best || r.date > best.date || (r.date === best.date && (r.createdAt || '') > (best.createdAt || ''))) best = r;
+  }
+  return best;
+}
 
 export function subscribe(fn) {
   listeners.add(fn);
@@ -102,6 +113,7 @@ export function batch(fn) {
 export function createProduct(fields) {
   return batch((d) => {
     const p = stamp({ id: uid(), ...fields }, true);
+    releaseBarcodes(d, p.id, fields.barcodes);
     d.products = [...d.products, p];
     return p;
   });
@@ -109,6 +121,7 @@ export function createProduct(fields) {
 
 export function updateProduct(id, fields) {
   return batch((d) => {
+    releaseBarcodes(d, id, fields.barcodes);
     let updated = null;
     d.products = d.products.map((p) => (p.id === id ? (updated = stamp({ ...p, ...fields }, false)) : p));
     return updated;
@@ -200,8 +213,29 @@ export function mergeStores(fromId, toId) {
 }
 
 // ---- 記録 ----
+// バーコードを商品に付ける（1つのバーコードは1つの商品だけ。ほかの商品に付いていたら外す）
+function attachBarcode(d, productId, code) {
+  if (!code || !productId) return;
+  releaseBarcodes(d, productId, [code]);
+  d.products = d.products.map((p) => {
+    const list = Array.isArray(p.barcodes) ? p.barcodes : [];
+    return p.id === productId && !list.includes(code) ? stamp({ ...p, barcodes: [...list, code] }, false) : p;
+  });
+}
+
+// ほかの商品から、そのバーコードを外す
+function releaseBarcodes(d, keepId, codes) {
+  if (!Array.isArray(codes) || !codes.length) return;
+  d.products = d.products.map((p) =>
+    p.id !== keepId && Array.isArray(p.barcodes) && p.barcodes.some((c) => codes.includes(c))
+      ? stamp({ ...p, barcodes: p.barcodes.filter((c) => !codes.includes(c)) }, false)
+      : p,
+  );
+}
+
 /**
  * 記録を保存する。必要なら新しい商品・お店も一緒に作る（すべて成功するか、何も変えないか）
+ * record.jan があれば、そのバーコードを商品にも付ける
  * @param {{recordId?:string, record:object, newProduct?:object, newStore?:object, storePatch?:object}} p
  */
 export function saveRecord({ recordId = null, record: fields, newProduct = null, newStore = null, storePatch = null }) {
@@ -212,6 +246,7 @@ export function saveRecord({ recordId = null, record: fields, newProduct = null,
       d.products = [...d.products, p];
       productId = p.id;
     }
+    attachBarcode(d, productId, fields.jan);
     if (newStore) {
       const s = stamp({ id: uid(), ...newStore }, true);
       d.stores = [...d.stores, s];
@@ -422,6 +457,11 @@ export function clearAll() {
   });
 }
 
+// 使っている写真（商品の写真・記録の値札/レシートの写真）
+export function usedImageIds({ products = [], records = [] }) {
+  return new Set([...products.map((p) => p.imageId), ...records.map((r) => r.photoId)].filter(Boolean));
+}
+
 export function referencedImageIds() {
-  return new Set(data.products.map((p) => p.imageId).filter(Boolean));
+  return usedImageIds(data);
 }

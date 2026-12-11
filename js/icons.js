@@ -18,5 +18,7 @@ export const icons = {
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   share: svg('<path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'),
   download: svg('<path d="M12 3v12M8 11l4 4 4-4"/><path d="M5 19h14"/>'),
+  barcode: svg('<path d="M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16"/><path d="M7.5 8v8M10.5 8v8M13 8v8M16.5 8v8"/>'),
+  keypad: svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 9.5h.01M10.5 9.5h.01M14 9.5h.01M17 9.5h.01M7 12.5h.01M10.5 12.5h.01M14 12.5h.01M17 12.5h.01M8 15.5h8"/>'),
   upload: svg('<path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 19h14"/>'),
 };

@@ -16,12 +16,15 @@ import {
 } from '../format.js';
 import { matchScore } from '../search.js';
 import { categoryInfo, DEFAULT_TAX_RATE } from '../defaults.js';
-import { thumb, segmented, pressSeg, notFound, storeName, requestPersistOnce, categoryNames } from './common.js';
+import { thumb, segmented, pressSeg, notFound, storeName, requestPersistOnce, categoryNames, openPhoto } from './common.js';
 import * as geo from '../geo.js';
+import { scanBarcode } from '../scanner.js';
+import { normalizeJan } from '../barcode.js';
 import { createLocator, locationLineHtml, osmListHtml, canAutoLocate, locationEnabled } from './location.js';
 
 const RECENT_STORE_MS = 2 * 60 * 60 * 1000; // 2時間以内に記録したお店を最初から選んでおく
 const MAX_STORE_CHIPS = 8;
+const RECEIPT_SIDE = 1600; // 値札・レシートの写真は字が読めるように大きめに
 
 function latestRecordTime(productId) {
   let max = '';
@@ -72,6 +75,9 @@ export default {
       boughtCount: '1',
       addStock: true, // 買ったら家の在庫に足す（在庫の一覧に出している商品だけ）
       note: '',
+      jan: null, // 読み取ったバーコード（保存すると商品にも登録する）
+      photo: null, // 値札・レシートの写真 { id }（保存済み） ／ { full, thumb, previewUrl }（新しい）
+      lastPhotoId: null, // 「保存して続ける」の前の記録の写真（同じレシートを使い回す）
     };
 
     if (editing) {
@@ -89,9 +95,19 @@ export default {
         bought: !!editing.bought,
         boughtCount: String(editing.boughtCount || 1),
         note: editing.note || '',
+        jan: editing.jan || null,
+        photo: editing.photoId ? { id: editing.photoId } : null,
       });
     } else {
       if (query.product && state.product(query.product)) f.productId = query.product;
+      // ホームでバーコードを読んだとき
+      const jan = normalizeJan(query.jan);
+      if (jan) {
+        f.jan = jan;
+        const byJan = state.productByBarcode(jan);
+        if (byJan && !f.productId) f.productId = byJan.id;
+        fillFromJan(jan);
+      }
       if (query.store && state.store(query.store)) {
         f.storeId = query.store;
         f.storeSource = 'query';
@@ -143,6 +159,17 @@ export default {
       return Number.isInteger(n) && n >= 1 ? n : 1;
     }
 
+    // 同じバーコードの前回の記録から、内容量・単位・入数を入れる（バーコードが同じなら量も同じ）
+    function fillFromJan(code) {
+      const last = state.latestRecordWithJan(code);
+      const p = currentProduct();
+      if (!last || (p && unitTypeOf(last.unit) !== p.unitType)) return false;
+      f.amount = String(last.amount);
+      f.unit = last.unit;
+      f.pack = String(last.packCount || 1);
+      return true;
+    }
+
     // 商品を選んだら、単位を合わせて、内容量が空なら前回の記録から入れる
     function applyProductDefaults() {
       const p = currentProduct();
@@ -160,6 +187,21 @@ export default {
     }
 
     // ---- 部分ごとの描画 ----
+    function janLineHtml() {
+      if (!f.jan) return '';
+      const p = currentProduct();
+      const owner = state.productByBarcode(f.jan);
+      let text;
+      if (p) text = owner?.id === p.id ? '' : owner ? `「${owner.name}」から、この商品にバーコードを移します` : 'この商品にバーコードを登録します';
+      else if (f.newProductName) text = owner ? `「${owner.name}」から、新しい商品にバーコードを移します` : '新しい商品にバーコードを登録します';
+      else text = owner ? `「${owner.name}」のバーコードです` : 'まだ登録されていないバーコードです。商品を選ぶか、名前を入れて新しく登録してください';
+      return html`<div class="field jan-line" data-ref="janLine">
+        <span class="jan-code">${icons.barcode}${f.jan}</span>
+        ${text ? html`<span>${text}</span>` : ''}
+        <button type="button" class="link-btn" data-act="clear-jan">外す</button>
+      </div>`;
+    }
+
     function productSectionHtml() {
       const p = currentProduct();
       if (p) {
@@ -167,7 +209,8 @@ export default {
           ${thumb(p)}
           <span class="row-main"><span class="row-title">${p.name}</span><span class="row-sub">${p.category ? `${p.category} ・ ` : ''}${perText(p)}で比較</span></span>
           <button type="button" class="link-btn" data-act="change-product">変更</button>
-        </div>`;
+        </div>
+        ${janLineHtml()}`;
       }
       if (f.newProductName) {
         const cats = categoryNames();
@@ -176,6 +219,7 @@ export default {
             <span class="row-main"><span class="row-title">${f.newProductName}</span><span class="row-sub">新しい商品として登録します</span></span>
             <button type="button" class="link-btn" data-act="change-product">変更</button>
           </div>
+          ${janLineHtml()}
           <div class="field">
             <span class="field-label">カテゴリ</span>
             <div class="chips is-wrap" role="group" aria-label="カテゴリ">
@@ -194,12 +238,14 @@ export default {
             </span>
           </div>`;
       }
-      return html`<div class="field">
+      return html`<div class="field search-row">
           <label class="search is-boxed">
             ${icons.search}
             <input type="search" data-ref="productQuery" value="${f.productQuery}" placeholder="商品名（例: 鶏むね肉）" autocomplete="off" enterkeyhint="done" aria-label="商品名">
           </label>
+          <button type="button" class="icon-btn is-large" data-act="scan" aria-label="バーコードで商品を呼び出す">${icons.barcode}</button>
         </div>
+        ${janLineHtml()}
         <ul class="list suggest" data-ref="suggest">${suggestionsHtml()}</ul>`;
     }
 
@@ -471,6 +517,41 @@ export default {
       box.hidden = !box.innerHTML.trim();
     }
 
+    // 値札・レシートの写真
+    function photoBoxHtml() {
+      const ph = f.photo;
+      if (ph) {
+        const cached = ph.id ? images.cachedImageUrl(ph.id) : null;
+        const img = ph.previewUrl
+          ? html`<img src="${ph.previewUrl}" alt="">`
+          : html`<img data-img="${ph.id}" data-variant="thumb" ${cached ? html`src="${cached}"` : ''} alt="">`;
+        return html`<span class="field-label">値札・レシートの写真</span>
+          <div class="record-photo">
+            <button type="button" class="thumb is-large${ph.previewUrl || cached ? ' has-img' : ''}" data-fallback="🧾" data-act="view-photo" aria-label="写真を大きく見る">${img}</button>
+            <span class="photo-actions">
+              <button type="button" class="btn is-small" data-act="pick-record-photo">${icons.camera}<span>撮り直す</span></button>
+              <button type="button" class="link-btn is-danger" data-act="remove-record-photo">写真を外す</button>
+            </span>
+          </div>`;
+      }
+      return html`<span class="field-label">値札・レシートの写真（なくてもOK）</span>
+        <div class="photo-actions is-start">
+          <button type="button" class="btn is-small" data-act="pick-record-photo">${icons.camera}<span>写真を追加</span></button>
+          ${f.lastPhotoId ? html`<button type="button" class="btn is-small is-tonal" data-act="reuse-photo">🧾 さっきの写真を使う</button>` : ''}
+        </div>`;
+    }
+
+    function renderPhotoBox() {
+      const box = ref('photoBox');
+      if (!box) return;
+      mount(box, photoBoxHtml());
+      images.hydrate(box);
+    }
+
+    function dropNewPhoto() {
+      if (f.photo?.previewUrl) URL.revokeObjectURL(f.photo.previewUrl);
+    }
+
     function renderVerdict() {
       const v = verdictHtml();
       const box = ref('verdict');
@@ -561,6 +642,7 @@ export default {
                 <label class="field-label" for="f-note">メモ（銘柄・産地など）</label>
                 <input id="f-note" class="input" data-ref="note" value="${f.note}" placeholder="例: トップバリュ、国産" enterkeyhint="done">
               </div>
+              <div class="field" data-ref="photoBox"></div>
             </div>
           </section>
 
@@ -571,11 +653,13 @@ export default {
               : html`<button type="button" class="btn is-block" data-act="save-continue">保存して同じお店で続ける</button>`}
           </div>
           <input type="file" accept="image/*" data-ref="photo" hidden>
+          <input type="file" accept="image/*" data-ref="recordPhoto" hidden>
         </form>`);
       renderProduct();
       renderStore();
       renderUnits();
       renderVerdict();
+      renderPhotoBox();
     }
 
     // ---- 操作 ----
@@ -590,6 +674,32 @@ export default {
       renderVerdict();
       if (!f.storeId) return;
       focusField(ref('price'));
+    }
+
+    // バーコードを読んで、登録済みなら商品を呼び出す（量も前回と同じにする）
+    async function scan() {
+      const code = await scanBarcode({ note: '登録済みの商品なら、すぐに呼び出します' });
+      if (!code || !el.isConnected) return;
+      f.jan = code;
+      const owner = state.productByBarcode(code);
+      if (owner) {
+        f.productId = owner.id;
+        f.newProductName = '';
+        f.productQuery = '';
+        // 前回の記録がなければ、この商品のいつもの量
+        if (!fillFromJan(code) && unitTypeOf(f.unit) !== owner.unitType) f.amount = '';
+        applyProductDefaults();
+        renderProduct();
+        renderUnits();
+        syncAmountInputs();
+        renderVerdict();
+        toast(`「${owner.name}」を呼び出しました`);
+        if (f.storeId || f.newStore) focusField(ref('price'));
+      } else {
+        renderProduct();
+        toast('まだ登録されていないバーコードです');
+        if (!currentProduct() && !f.newProductName) ref('productQuery')?.focus({ preventScroll: true });
+      }
     }
 
     function pickStore(id, source = 'user') {
@@ -669,6 +779,18 @@ export default {
             favorite: false,
           };
         }
+        // 値札・レシートの写真（保存に失敗しても記録は保存する）
+        let photoId = f.photo?.id || null;
+        if (f.photo && !f.photo.id) {
+          try {
+            photoId = await images.savePhoto(f.photo);
+            dropNewPhoto();
+            f.photo = { id: photoId };
+          } catch (e) {
+            console.error(e);
+            toast('写真は保存できませんでした（記録は保存します）');
+          }
+        }
         let newStore = null;
         if (!f.storeId) {
           const pos = goodPosition();
@@ -697,6 +819,8 @@ export default {
           bought: f.bought,
           boughtCount: f.bought ? boughtCount() : 0,
           note: f.note.trim(),
+          jan: f.jan || null,
+          photoId,
         };
         let saved;
         try {
@@ -730,6 +854,7 @@ export default {
             productId: null, productQuery: '', newProductName: '', newCategory: '', newTaxRate: DEFAULT_TAX_RATE, newPhoto: null,
             storeId: saved.storeId, storeSource: 'user', newStore: null, addingStore: false, newStoreName: '',
             price: '', amount: '', pack: '1', isSale: false, boughtCount: '1', note: '', // 「買った」はそのまま（レシートをまとめて入れるとき用）
+            jan: null, photo: null, lastPhotoId: saved.photoId || f.lastPhotoId, // 同じレシートの写真を次の記録にも使える
           });
           renderAll();
           window.scrollTo(0, 0);
@@ -804,6 +929,19 @@ export default {
         f.addStock = e.target.checked;
       } else if (name === 'newStoreUseLoc') {
         f.newStoreUseLoc = e.target.checked;
+      } else if (name === 'recordPhoto') {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        images.processPhoto(file, { fullSide: RECEIPT_SIDE }).then((blobs) => {
+          if (!el.isConnected) return;
+          dropNewPhoto();
+          f.photo = { ...blobs, previewUrl: URL.createObjectURL(blobs.thumb) };
+          renderPhotoBox();
+        }).catch((err) => {
+          console.error(err);
+          toast('この写真は読み込めませんでした');
+        });
       } else if (name === 'photo') {
         const file = e.target.files && e.target.files[0];
         e.target.value = '';
@@ -887,6 +1025,30 @@ export default {
           break;
         case 'pick-photo':
           ref('photo').click();
+          break;
+        case 'scan':
+          scan();
+          break;
+        case 'clear-jan':
+          f.jan = null;
+          renderProduct();
+          break;
+        case 'pick-record-photo':
+          ref('recordPhoto').click();
+          break;
+        case 'remove-record-photo':
+          dropNewPhoto();
+          f.photo = null;
+          renderPhotoBox();
+          break;
+        case 'reuse-photo':
+          if (f.lastPhotoId) {
+            f.photo = { id: f.lastPhotoId };
+            renderPhotoBox();
+          }
+          break;
+        case 'view-photo':
+          if (f.photo) openPhoto({ id: f.photo.id, blob: f.photo.full, label: '値札・レシートの写真' });
           break;
         case 'remove-photo':
           if (f.newPhoto) URL.revokeObjectURL(f.newPhoto.previewUrl);
@@ -989,6 +1151,7 @@ export default {
     return () => {
       loc.dispose();
       if (f.newPhoto) URL.revokeObjectURL(f.newPhoto.previewUrl);
+      dropNewPhoto();
     };
   },
 };
